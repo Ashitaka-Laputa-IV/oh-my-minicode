@@ -118,7 +118,7 @@ def build_agent(
 
 @contextmanager
 def build_checkpointer(resolved_path: Path) -> Iterator[SqliteSaver]:
-    omn_dir = resolved_path / "omn"
+    omn_dir = resolved_path / ".omn"
     if omn_dir.is_symlink():
         raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
     omn_dir.mkdir(parents=True, exist_ok=True)

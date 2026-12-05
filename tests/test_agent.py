@@ -366,12 +366,12 @@ def test_build_checkpointer_creates_ignored_database(tmp_path: Path):
     with build_checkpointer(tmp_path) as saver:
         assert saver is not None
 
-    assert (tmp_path / "omn" / "checkpoints.sqlite").exists()
-    assert (tmp_path / "omn" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert (tmp_path / ".omn" / "checkpoints.sqlite").exists()
+    assert (tmp_path / ".omn" / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
 def test_build_checkpointer_does_not_overwrite_existing_gitignore(tmp_path: Path):
-    omn = tmp_path / "omn"
+    omn = tmp_path / ".omn"
     omn.mkdir()
     (omn / ".gitignore").write_text("custom\n", encoding="utf-8")
 
@@ -391,7 +391,7 @@ def test_checkpoint_database_is_git_ignored(tmp_path: Path):
         pass
 
     result = subprocess.run(
-        [git, "check-ignore", "omn/checkpoints.sqlite"],
+        [git, "check-ignore", ".omn/checkpoints.sqlite"],
         cwd=tmp_path,
         capture_output=True,
         text=True,

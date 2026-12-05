@@ -168,7 +168,7 @@ cython_debug/
 #.idea/
 
 # oh-my-minicode conversation history
-omn/
+.omn/
 
 # Ruff stuff:
 .ruff_cache/
