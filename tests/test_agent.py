@@ -1,0 +1,505 @@
+import io
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import Field
+
+from oh_my_minicode.agent import (
+    BASE_URL,
+    DEFAULT_MODEL,
+    NoFinalAnswerError,
+    build_agent,
+    build_backend,
+    build_checkpointer,
+    build_memory,
+    build_model,
+    run,
+)
+
+
+class FakeModel(BaseChatModel):
+    responses: list[AIMessage]
+    model_name: str = DEFAULT_MODEL
+    index: int = 0
+    bound_tools: list[Any] = Field(default_factory=list)
+    seen_messages: list[list[Any]] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _get_ls_params(self, **kwargs: Any) -> dict[str, str]:
+        return {"ls_provider": "openai", "ls_model_name": "hy4-flash"}
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "FakeModel":
+        object.__setattr__(self, "bound_tools", list(tools))
+        return self
+
+    def _generate(
+        self,
+        messages: list[Any],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        object.__setattr__(self, "seen_messages", self.seen_messages + [list(messages)])
+        message = self.responses[min(self.index, len(self.responses) - 1)]
+        object.__setattr__(self, "index", self.index + 1)
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+def _tool_name(tool: Any) -> str | None:
+    if isinstance(tool, dict):
+        return tool.get("name")
+    return getattr(tool, "name", None)
+
+
+def _tool_description(tool: Any) -> str:
+    if isinstance(tool, dict):
+        return str(tool.get("description", ""))
+    return str(getattr(tool, "description", ""))
+
+
+def _system_text(messages: list[Any]) -> str:
+    parts: list[str] = []
+    for message in messages:
+        if not (isinstance(message, SystemMessage) or getattr(message, "type", None) == "system"):
+            continue
+        content = getattr(message, "content", "")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict) and block.get("type") == "text":
+                    parts.append(str(block.get("text", "")))
+        else:
+            parts.append(str(content))
+    return "\n".join(parts)
+
+
+def _run(agent: Any, task: str, session: str = "default") -> tuple[str, str]:
+    err = io.StringIO()
+    final = run(agent, task, {"configurable": {"thread_id": session}}, err)
+    return final, err.getvalue()
+
+
+def _final(text: str = "done") -> AIMessage:
+    return AIMessage(content=text)
+
+
+def _tool_call(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
+    )
+
+
+def test_build_model_uses_opencode_endpoint_and_stable_session_header():
+    model = build_model("dummy", "session-a")
+
+    assert model.model_name == DEFAULT_MODEL
+    assert model.openai_api_base == BASE_URL
+    assert model.use_responses_api is False
+    assert model.request_timeout == 300
+    assert model.default_headers["User-Agent"] == "oh-my-minicode/0.1"
+    assert model.default_headers["x-opencode-session"]
+    assert model._get_ls_params()["ls_provider"] == "openai"
+    assert model._get_ls_params()["ls_model_name"] == DEFAULT_MODEL
+
+    same = build_model("dummy", "session-a")
+    other = build_model("dummy", "session-b")
+    assert same.default_headers["x-opencode-session"] == model.default_headers["x-opencode-session"]
+    assert other.default_headers["x-opencode-session"] != model.default_headers["x-opencode-session"]
+    assert "x-opencode-session" not in build_model("dummy", None).default_headers
+    assert "x-opencode-session" not in build_model("dummy", "").default_headers
+
+
+def test_agent_binds_shell_and_task_tools(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path)
+    _run(agent, "hello")
+
+    names = {_tool_name(tool) for tool in fake.bound_tools}
+    assert {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"} <= names
+
+
+def test_execute_description_describes_host_shell(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path)
+    _run(agent, "hello")
+
+    execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
+    description = _tool_description(execute).lower()
+    assert "host" in description
+    assert "not an isolated sandbox" in description
+
+
+def test_system_prompt_contains_workspace_contract(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path)
+    _run(agent, "hello")
+
+    system = _system_text(fake.seen_messages[0])
+    assert str(tmp_path) in system
+    assert "non-interactive" in system.lower()
+    assert "/src/app.py" in system or "workspace-absolute" in system
+    assert "host absolute" in system.lower()
+    assert "api key" in system.lower() or "api keys" in system.lower()
+    assert platform.system() in system or sys.platform in system
+    assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
+
+
+def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
+    (tmp_path / "AGENTS.md").write_text("PROJECT-SENTINEL", encoding="utf-8")
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path)
+    _run(agent, "hello")
+
+    system = _system_text(fake.seen_messages[0])
+    assert "PROJECT-SENTINEL" in system
+    assert "save new knowledge" not in system.lower()
+    assert "persist new knowledge" not in system.lower()
+
+
+def test_missing_agents_md_is_skipped(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "hello")
+
+    assert final == "done"
+    assert "PROJECT-SENTINEL" not in _system_text(fake.seen_messages[0])
+
+
+def test_agents_md_is_snapshotted_per_session(tmp_path: Path):
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text("MEMORY-A", encoding="utf-8")
+    fake = FakeModel(responses=[_final("one"), _final("two"), _final("three")])
+
+    with build_checkpointer(tmp_path, "default") as saver:
+        agent = build_agent(fake, tmp_path, checkpointer=saver)
+        _run(agent, "first", session="default")
+        agents_md.write_text("MEMORY-B", encoding="utf-8")
+        _run(agent, "second", session="default")
+
+    with build_checkpointer(tmp_path, "other") as saver:
+        agent = build_agent(fake, tmp_path, checkpointer=saver)
+        _run(agent, "third", session="other")
+
+    first_system = _system_text(fake.seen_messages[0])
+    second_system = _system_text(fake.seen_messages[1])
+    other_system = _system_text(fake.seen_messages[2])
+    assert "MEMORY-A" in first_system
+    assert "MEMORY-A" in second_system
+    assert "MEMORY-B" not in second_system
+    assert "MEMORY-B" in other_system
+    assert any(getattr(message, "content", None) == "first" for message in fake.seen_messages[1])
+    assert any(getattr(message, "content", None) == "one" for message in fake.seen_messages[1])
+    assert not any(getattr(message, "content", None) == "first" for message in fake.seen_messages[2])
+
+
+def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("write_file", {"file_path": "/probe.txt", "content": "SENTINEL-A"}, "c1"),
+            _tool_call(
+                "execute",
+                {"command": "python -c \"print(open('probe.txt').read())\""},
+                "c2",
+            ),
+            _tool_call(
+                "execute",
+                {"command": "python -c \"open('host.txt','w').write('SENTINEL-B')\""},
+                "c3",
+            ),
+            _tool_call("read_file", {"file_path": "/host.txt"}, "c4"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    _, progress = _run(agent, "bridge")
+
+    assert (tmp_path / "probe.txt").read_text(encoding="utf-8") == "SENTINEL-A"
+    assert "SENTINEL-A" in progress
+    assert "SENTINEL-B" in progress
+
+
+def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("OMN_TEST_SENTINEL", "ENV-OK")
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "execute",
+                {
+                    "command": (
+                        "python -c \"import os; print(os.getcwd()); "
+                        "print(os.environ.get('OMN_TEST_SENTINEL'))\""
+                    )
+                },
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    _, progress = _run(agent, "environment")
+
+    assert str(tmp_path) in progress
+    assert "ENV-OK" in progress
+
+
+def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("execute", {"command": "python -c \"import sys; sys.exit(3)\""}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "fail")
+
+    assert final == "done"
+    assert "exit code 3" in progress
+    assert "success" not in progress.lower()
+
+
+def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("write_file", {"file_path": "/large_tool_results/probe", "content": "x"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    _, progress = _run(agent, "artifact")
+
+    assert "tool: write_file" in progress
+    assert not (tmp_path / "large_tool_results").exists()
+    assert not (tmp_path / "conversation_history").exists()
+    backend = build_backend(tmp_path)
+    assert "/large_tool_results/" in backend.routes
+    assert "/conversation_history/" in backend.routes
+
+
+def test_run_reports_progress_and_final_answer(capsys):
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [_tool_call("execute", {"command": "echo hi"}, "c1")]}}
+            yield {"model": None}
+            yield {
+                "tools": {
+                    "messages": [
+                        ToolMessage(content="hi\n\n[Command succeeded with exit code 0]", tool_call_id="c1", name="execute")
+                    ]
+                }
+            }
+            yield {"model": {"messages": [_final("final answer")]}}
+
+    err = io.StringIO()
+    final = run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, err)
+
+    assert final == "final answer"
+    assert "tool: execute" in err.getvalue()
+    assert "final answer" not in err.getvalue()
+    assert "tool: execute success" not in err.getvalue()
+    assert capsys.readouterr().out == ""
+
+
+def test_run_truncates_long_results():
+    long_text = "x" * 10_000
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [_tool_call("read_file", {"file_path": "/big"}, "c1")]}}
+            yield {
+                "tools": {
+                    "messages": [ToolMessage(content=long_text, tool_call_id="c1", name="read_file")]
+                }
+            }
+            yield {"model": {"messages": [_final()]}}
+
+    err = io.StringIO()
+    run(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, err)
+    assert len(err.getvalue()) < 5_000
+
+
+def test_run_raises_when_no_final_answer():
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [_tool_call("execute", {"command": "echo hi"}, "c1")]}}
+            yield {
+                "tools": {
+                    "messages": [
+                        ToolMessage(content="hi", tool_call_id="c1", name="execute")
+                    ]
+                }
+            }
+
+    with pytest.raises(NoFinalAnswerError):
+        run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
+
+
+def test_whitespace_only_final_answer_is_an_error():
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [AIMessage(content="   \n")]}}
+
+    with pytest.raises(NoFinalAnswerError):
+        run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
+
+
+def test_run_uses_last_tool_call_free_message():
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [AIMessage(content="intermediate")]}}
+            yield {"model": {"messages": [_final("last")]}}
+
+    err = io.StringIO()
+    assert run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, err) == "last"
+
+
+def test_build_checkpointer_creates_ignored_database(tmp_path: Path):
+    with build_checkpointer(tmp_path, "default") as saver:
+        assert saver is not None
+
+    databases = list((tmp_path / ".omn").glob("*.sqlite"))
+    assert len(databases) == 1
+    assert (tmp_path / ".omn" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+def test_build_checkpointer_does_not_overwrite_existing_gitignore(tmp_path: Path):
+    omn = tmp_path / ".omn"
+    omn.mkdir()
+    (omn / ".gitignore").write_text("custom\n", encoding="utf-8")
+
+    with build_checkpointer(tmp_path, "default"):
+        pass
+
+    assert (omn / ".gitignore").read_text(encoding="utf-8") == "custom\n"
+
+
+def test_checkpoint_database_is_git_ignored(tmp_path: Path):
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not available")
+
+    subprocess.run([git, "init", "-q"], cwd=tmp_path, check=True)
+    with build_checkpointer(tmp_path, "default"):
+        pass
+
+    database = next((tmp_path / ".omn").glob("*.sqlite"))
+    relative = database.relative_to(tmp_path).as_posix()
+    result = subprocess.run(
+        [git, "check-ignore", relative],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_build_memory_uses_custom_prompt(tmp_path: Path):
+    backend = build_backend(tmp_path)
+    memory = build_memory(backend)
+    assert "{agent_memory}" in memory.system_prompt
+    assert "edit_file" not in memory.system_prompt
+
+
+@pytest.mark.skipif(
+    platform.system() != "Windows",
+    reason="Windows absolute-path rejection is Windows-specific",
+)
+def test_host_absolute_file_path_is_rejected(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "write_file",
+                {"file_path": str(tmp_path / "host.txt"), "content": "x"},
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    _, progress = _run(agent, "host path")
+
+    assert "virtual paths" in progress.lower() or "not supported" in progress.lower()
+
+
+def test_progress_redacts_secrets(tmp_path: Path):
+    secret = "super-secret-value"
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {
+                "tools": {
+                    "messages": [
+                        ToolMessage(content=f"echo {secret}", tool_call_id="c1", name="execute")
+                    ]
+                }
+            }
+            yield {"model": {"messages": [_final()]}}
+
+    err = io.StringIO()
+    run(FakeAgent(), "secret", {"configurable": {"thread_id": "s"}}, err, redactions=(secret,))
+
+    assert secret not in err.getvalue()
+    assert "[redacted]" in err.getvalue()
+
+
+def test_broken_progress_stream_does_not_abort():
+    class BrokenStream:
+        def write(self, value: str) -> None:
+            raise OSError("stream closed")
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {
+                "tools": {
+                    "messages": [ToolMessage(content="x", tool_call_id="c1", name="execute")]
+                }
+            }
+            yield {"model": {"messages": [_final()]}}
+
+    assert run(FakeAgent(), "task", {"configurable": {"thread_id": "s"}}, BrokenStream()) == "done"
+
+
+def test_session_history_resumes_across_checkpointer_openings(tmp_path: Path):
+    with build_checkpointer(tmp_path, "s") as saver:
+        first = FakeModel(responses=[_final("one")])
+        _run(build_agent(first, tmp_path, checkpointer=saver), "first", session="s")
+
+    with build_checkpointer(tmp_path, "s") as saver:
+        second = FakeModel(responses=[_final("two")])
+        _run(build_agent(second, tmp_path, checkpointer=saver), "second", session="s")
+
+    assert any(getattr(message, "content", None) == "first" for message in second.seen_messages[0])
+    assert any(getattr(message, "content", None) == "one" for message in second.seen_messages[0])
+
+
+def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path):
+    (tmp_path / "AGENTS.md").write_text("SUBAGENT-SENTINEL", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _final("subdone"),
+            _final("done"),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    subagent_system = _system_text(fake.seen_messages[1])
+    assert "SUBAGENT-SENTINEL" in subagent_system
+    assert "non-interactive" in subagent_system.lower()
