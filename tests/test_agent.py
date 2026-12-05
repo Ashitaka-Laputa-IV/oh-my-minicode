@@ -407,6 +407,10 @@ def test_build_memory_uses_custom_prompt(tmp_path: Path):
     assert "edit_file" not in memory.system_prompt
 
 
+@pytest.mark.skipif(
+    platform.system() != "Windows",
+    reason="Windows absolute-path rejection is Windows-specific",
+)
 def test_host_absolute_file_path_is_rejected(tmp_path: Path):
     fake = FakeModel(
         responses=[
