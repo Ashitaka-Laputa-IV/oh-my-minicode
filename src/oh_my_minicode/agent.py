@@ -1,8 +1,10 @@
+import hashlib
 import json
 import platform
+import re
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -38,18 +40,17 @@ class NoFinalAnswerError(RuntimeError):
     pass
 
 
-def build_model(api_key: str, session: str) -> ChatOpenAI:
-    session_id = uuid.uuid5(SESSION_NAMESPACE, session)
+def build_model(api_key: str, session: str | None) -> ChatOpenAI:
+    headers = {"User-Agent": USER_AGENT}
+    if session:
+        headers["x-opencode-session"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
     return ChatOpenAI(
         model=DEFAULT_MODEL,
         base_url=BASE_URL,
         api_key=api_key,
         use_responses_api=False,
         request_timeout=300,
-        default_headers={
-            "User-Agent": USER_AGENT,
-            "x-opencode-session": str(session_id),
-        },
+        default_headers=headers,
     )
 
 
@@ -75,9 +76,13 @@ def build_system_prompt(resolved_path: Path) -> str:
     shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
     return f"""You are a minimal one-shot coding agent.
 
-The workspace root is {resolved_path}. You are running on {platform.system()} ({sys.platform}); commands use {shell}.
-File tools accept only virtual workspace paths starting with `/`: /src/app.py means {resolved_path / 'src' / 'app.py'}.
-Do not pass host absolute paths such as C:\\Users\\... to file tools; they are rejected. The execute tool starts in the workspace root and uses host paths, including absolute paths.
+The workspace root is {resolved_path}.
+You are running on {platform.system()} ({sys.platform}); commands use {shell}.
+File tools accept only virtual workspace paths starting with `/`.
+For example, `/src/app.py` means:
+{resolved_path / 'src' / 'app.py'}.
+Do not pass host absolute paths such as C:\\Users\\... to file tools; they are rejected.
+The execute tool starts in the workspace root and uses host paths, including absolute paths.
 
 Commands are non-interactive. Do not wait for stdin, ask questions, or request approval.
 Do not read or print API keys, tokens, .env files, credentials, or private keys.
@@ -116,8 +121,22 @@ def build_agent(
     )
 
 
+def _session_filename(session: str) -> str:
+    """把会话名转成安全的文件名，附加短哈希避免不同会话重名。"""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session).strip("._") or "default"
+    digest = hashlib.sha256(session.encode("utf-8")).hexdigest()[:8]
+    return f"{safe}-{digest}.sqlite"
+
+
 @contextmanager
-def build_checkpointer(resolved_path: Path) -> Iterator[SqliteSaver]:
+def build_checkpointer(
+    resolved_path: Path,
+    session: str,
+) -> Generator[SqliteSaver, None, None]:
+    """打开当前会话专属的 SQLite checkpointer。
+
+    每个会话使用独立数据库，避免多个会话同时写同一个文件触发锁。
+    """
     omn_dir = resolved_path / ".omn"
     if omn_dir.is_symlink():
         raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
@@ -125,7 +144,8 @@ def build_checkpointer(resolved_path: Path) -> Iterator[SqliteSaver]:
     gitignore = omn_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
-    with SqliteSaver.from_conn_string(str(omn_dir / "checkpoints.sqlite")) as saver:
+    db_path = omn_dir / _session_filename(session)
+    with SqliteSaver.from_conn_string(str(db_path)) as saver:
         yield saver
 
 
@@ -154,6 +174,7 @@ def _redact(value: str, secrets: tuple[str, ...]) -> str:
 
 
 def _write_progress(err: Any, line: str) -> None:
+    """把一行进度写到 err；stderr 关闭或编码失败时静默跳过，不影响最终回答。"""
     try:
         print(line, file=err)
     except (OSError, UnicodeEncodeError):
@@ -167,6 +188,12 @@ def run(
     err: Any,
     redactions: tuple[str, ...] = (),
 ) -> str:
+    """把 agent 的 updates 流转成 stderr 进度，并返回最终回答。
+
+    model 节点有 tool_calls 时打印工具名和参数；没有 tool_calls 时把文本记为最终回答。
+    tools 节点打印工具名和截断后的结果摘要。
+    进度文本里的 secret 会替换成 [redacted]。
+    """
     final: str | None = None
     for update in agent.stream(
         {"messages": [{"role": "user", "content": task}]},

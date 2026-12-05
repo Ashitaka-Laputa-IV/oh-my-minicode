@@ -36,11 +36,11 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 
 ## 对话历史
 
-对话保存在 `<path>/.omn/checkpoints.sqlite`。`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
+对话保存在 `<path>/.omn/<session>.sqlite`。每个 session 使用独立数据库，`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
 
 同一个 `--session` 会接着上次的对话；换一个 `--session` 就是新对话。`AGENTS.md` 会在会话第一次运行时快照，改了文件后要换新 session 才会生效。
 
-同一个 workspace 不要并发跑多个 `omn`；SQLite 会锁。失败或中断后，当前任务可能已经写进 session；重试前可以换一个 `--session`。
+同一个 session 不要并发跑多个 `omn`；SQLite 会锁。不同 session 使用不同数据库。失败或中断后，当前任务可能已经写进 session；重试前可以换一个 `--session`。
 
 SQLite 里是明文对话，可能包含工具读到的内容。把 `.omn/` 当敏感目录，不要提交；删除它可以清历史。
 

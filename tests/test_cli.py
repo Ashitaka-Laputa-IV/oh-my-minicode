@@ -23,8 +23,9 @@ def _install_stubs(
         return "model"
 
     @contextmanager
-    def fake_checkpointer(path: Path):
+    def fake_checkpointer(path: Path, session: str):
         recorded["path"] = path
+        recorded["checkpointer_session"] = session
         yield "saver"
 
     def fake_build_agent(model: object, path: Path, checkpointer: object = None):
@@ -74,6 +75,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     }
     assert recorded["redactions"] == ("dummy",)
     assert recorded["checkpointer"] == "saver"
+    assert recorded["checkpointer_session"] == "custom"
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -124,7 +126,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
 
     text = capsys.readouterr().out
     assert exc.value.code == 0
-    for expected in ("--task", "--path", "--session", "OPENCODE_GO_API_KEY", "omn/", "shell"):
+    for expected in ("--task", "--path", "--session", "OPENCODE_GO_API_KEY", ".omn/", "shell"):
         assert expected in text
 
 
@@ -158,3 +160,4 @@ def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
     assert code == 0
     assert recorded["path"] == Path.cwd().resolve()
     assert recorded["session"] == "default"
+    assert recorded["checkpointer_session"] == "default"

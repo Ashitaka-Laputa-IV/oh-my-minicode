@@ -14,7 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run a one-shot code agent in a workspace.",
         epilog=(
             f"Set {KEY_ENV} before running. "
-            "History is stored under <path>/omn/ and is gitignored. "
+            "History is stored under <path>/.omn/<session>.sqlite and is gitignored. "
             "The execute tool runs shell commands on the host with your permissions."
         ),
     )
@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         model = build_model(api_key, args.session)
-        with build_checkpointer(path) as checkpointer:
+        with build_checkpointer(path, args.session) as checkpointer:
             agent = build_agent(model, path, checkpointer=checkpointer)
             final = run(
                 agent,

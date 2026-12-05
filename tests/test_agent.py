@@ -120,6 +120,8 @@ def test_build_model_uses_opencode_endpoint_and_stable_session_header():
     other = build_model("dummy", "session-b")
     assert same.default_headers["x-opencode-session"] == model.default_headers["x-opencode-session"]
     assert other.default_headers["x-opencode-session"] != model.default_headers["x-opencode-session"]
+    assert "x-opencode-session" not in build_model("dummy", None).default_headers
+    assert "x-opencode-session" not in build_model("dummy", "").default_headers
 
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):
@@ -183,11 +185,14 @@ def test_agents_md_is_snapshotted_per_session(tmp_path: Path):
     agents_md.write_text("MEMORY-A", encoding="utf-8")
     fake = FakeModel(responses=[_final("one"), _final("two"), _final("three")])
 
-    with build_checkpointer(tmp_path) as saver:
+    with build_checkpointer(tmp_path, "default") as saver:
         agent = build_agent(fake, tmp_path, checkpointer=saver)
         _run(agent, "first", session="default")
         agents_md.write_text("MEMORY-B", encoding="utf-8")
         _run(agent, "second", session="default")
+
+    with build_checkpointer(tmp_path, "other") as saver:
+        agent = build_agent(fake, tmp_path, checkpointer=saver)
         _run(agent, "third", session="other")
 
     first_system = _system_text(fake.seen_messages[0])
@@ -363,10 +368,11 @@ def test_run_uses_last_tool_call_free_message():
 
 
 def test_build_checkpointer_creates_ignored_database(tmp_path: Path):
-    with build_checkpointer(tmp_path) as saver:
+    with build_checkpointer(tmp_path, "default") as saver:
         assert saver is not None
 
-    assert (tmp_path / ".omn" / "checkpoints.sqlite").exists()
+    databases = list((tmp_path / ".omn").glob("*.sqlite"))
+    assert len(databases) == 1
     assert (tmp_path / ".omn" / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
@@ -375,7 +381,7 @@ def test_build_checkpointer_does_not_overwrite_existing_gitignore(tmp_path: Path
     omn.mkdir()
     (omn / ".gitignore").write_text("custom\n", encoding="utf-8")
 
-    with build_checkpointer(tmp_path):
+    with build_checkpointer(tmp_path, "default"):
         pass
 
     assert (omn / ".gitignore").read_text(encoding="utf-8") == "custom\n"
@@ -387,11 +393,13 @@ def test_checkpoint_database_is_git_ignored(tmp_path: Path):
         pytest.skip("git is not available")
 
     subprocess.run([git, "init", "-q"], cwd=tmp_path, check=True)
-    with build_checkpointer(tmp_path):
+    with build_checkpointer(tmp_path, "default"):
         pass
 
+    database = next((tmp_path / ".omn").glob("*.sqlite"))
+    relative = database.relative_to(tmp_path).as_posix()
     result = subprocess.run(
-        [git, "check-ignore", ".omn/checkpoints.sqlite"],
+        [git, "check-ignore", relative],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -467,11 +475,11 @@ def test_broken_progress_stream_does_not_abort():
 
 
 def test_session_history_resumes_across_checkpointer_openings(tmp_path: Path):
-    with build_checkpointer(tmp_path) as saver:
+    with build_checkpointer(tmp_path, "s") as saver:
         first = FakeModel(responses=[_final("one")])
         _run(build_agent(first, tmp_path, checkpointer=saver), "first", session="s")
 
-    with build_checkpointer(tmp_path) as saver:
+    with build_checkpointer(tmp_path, "s") as saver:
         second = FakeModel(responses=[_final("two")])
         _run(build_agent(second, tmp_path, checkpointer=saver), "second", session="s")
 
