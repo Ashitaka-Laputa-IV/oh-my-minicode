@@ -32,7 +32,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _reconfigure_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _reconfigure_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -55,12 +63,10 @@ def main(argv: list[str] | None = None) -> int:
             final = run(
                 agent,
                 args.task,
-                {"configurable": {"thread_id": args.session}},
+                {"configurable": {"thread_id": args.session}, "recursion_limit": 100},
                 sys.stderr,
+                redactions=(api_key,),
             )
-        if not final:
-            print("error: agent produced no final answer", file=sys.stderr)
-            return 1
         print(final, file=sys.stdout)
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure

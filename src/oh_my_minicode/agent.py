@@ -45,6 +45,7 @@ def build_model(api_key: str, session: str) -> ChatOpenAI:
         base_url=BASE_URL,
         api_key=api_key,
         use_responses_api=False,
+        request_timeout=300,
         default_headers={
             "User-Agent": USER_AGENT,
             "x-opencode-session": str(session_id),
@@ -93,14 +94,23 @@ def build_agent(
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     register_harness_profile(
-        "openai:hy4-flash",
+        f"openai:{DEFAULT_MODEL}",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
     )
+    system_prompt = build_system_prompt(resolved_path)
     return create_deep_agent(
         model=model,
-        system_prompt=build_system_prompt(resolved_path),
+        system_prompt=system_prompt,
         backend=backend,
         middleware=[memory],
+        subagents=[
+            {
+                "name": "general-purpose",
+                "description": "General-purpose subagent for isolated subtasks.",
+                "system_prompt": system_prompt,
+                "middleware": [memory],
+            }
+        ],
         checkpointer=checkpointer,
         debug=False,
     )
@@ -109,38 +119,25 @@ def build_agent(
 @contextmanager
 def build_checkpointer(resolved_path: Path) -> Iterator[SqliteSaver]:
     omn_dir = resolved_path / "omn"
+    if omn_dir.is_symlink():
+        raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
     omn_dir.mkdir(parents=True, exist_ok=True)
-    (omn_dir / ".gitignore").write_text("*\n", encoding="utf-8")
+    gitignore = omn_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
     with SqliteSaver.from_conn_string(str(omn_dir / "checkpoints.sqlite")) as saver:
         yield saver
 
 
 def _message_text(message: Any) -> str:
-    text = getattr(message, "text", None)
-    if isinstance(text, str):
-        return text
-
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(str(block.get("text", "")))
-        return "\n".join(parts)
-    return str(content)
+    text = getattr(message, "text", "")
+    return text if isinstance(text, str) else str(text)
 
 
 def _format_args(args: Any) -> str:
     if isinstance(args, str):
         return args
-    try:
-        return json.dumps(args, ensure_ascii=False, default=str)
-    except TypeError:
-        return str(args)
+    return json.dumps(args, ensure_ascii=False, default=str)
 
 
 def _truncate(value: str, limit: int) -> str:
@@ -149,7 +146,27 @@ def _truncate(value: str, limit: int) -> str:
     return value[:limit] + "..."
 
 
-def run(agent: Any, task: str, config: dict[str, Any], err: Any) -> str:
+def _redact(value: str, secrets: tuple[str, ...]) -> str:
+    for secret in secrets:
+        if secret:
+            value = value.replace(secret, "[redacted]")
+    return value
+
+
+def _write_progress(err: Any, line: str) -> None:
+    try:
+        print(line, file=err)
+    except (OSError, UnicodeEncodeError):
+        pass
+
+
+def run(
+    agent: Any,
+    task: str,
+    config: dict[str, Any],
+    err: Any,
+    redactions: tuple[str, ...] = (),
+) -> str:
     final: str | None = None
     for update in agent.stream(
         {"messages": [{"role": "user", "content": task}]},
@@ -168,15 +185,15 @@ def run(agent: Any, task: str, config: dict[str, Any], err: Any) -> str:
                         for tool_call in tool_calls:
                             name = tool_call.get("name", "tool")
                             args = _truncate(_format_args(tool_call.get("args", {})), ARG_LIMIT)
-                            print(f"tool: {name} {args}", file=err)
+                            _write_progress(err, _redact(f"tool: {name} {args}", redactions))
                     else:
-                        text = _message_text(message)
+                        text = _message_text(message).strip()
                         if text:
                             final = text
                 elif node == "tools":
                     name = getattr(message, "name", None) or "tool"
                     summary = _truncate(_message_text(message), RESULT_LIMIT)
-                    print(f"tool: {name} {summary}", file=err)
+                    _write_progress(err, _redact(f"tool: {name} {summary}", redactions))
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from oh_my_minicode import cli
+from oh_my_minicode.agent import NoFinalAnswerError
 
 
 def _install_stubs(
@@ -31,9 +32,10 @@ def _install_stubs(
         recorded["checkpointer"] = checkpointer
         return "agent"
 
-    def fake_run(agent: object, task: str, config: dict, err: object) -> str:
+    def fake_run(agent: object, task: str, config: dict, err: object, redactions=()) -> str:
         recorded["task"] = task
         recorded["config"] = config
+        recorded["redactions"] = redactions
         if error is not None:
             raise error
         err.write(progress)  # type: ignore[attr-defined]
@@ -66,7 +68,11 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["path"] == tmp_path.resolve()
     assert recorded["session"] == "custom"
     assert recorded["task"] == "hello"
-    assert recorded["config"] == {"configurable": {"thread_id": "custom"}}
+    assert recorded["config"] == {
+        "configurable": {"thread_id": "custom"},
+        "recursion_limit": 100,
+    }
+    assert recorded["redactions"] == ("dummy",)
     assert recorded["checkpointer"] == "saver"
 
 
@@ -133,8 +139,8 @@ def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     assert "error: boom" in captured.err
 
 
-def test_empty_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch, final="")
+def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    _install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -144,11 +150,11 @@ def test_empty_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.Monkey
     assert "final answer" in captured.err.lower()
 
 
-def test_failed_shell_command_does_not_change_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch, progress="tool: execute finished\n")
+def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
+    recorded = _install_stubs(monkeypatch)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = cli.main(["--task", "hello"])
 
-    captured = capsys.readouterr()
     assert code == 0
-    assert "success" not in captured.err.lower()
+    assert recorded["path"] == Path.cwd().resolve()
+    assert recorded["session"] == "default"
