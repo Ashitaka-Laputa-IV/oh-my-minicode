@@ -188,12 +188,6 @@ def run(
     err: Any,
     redactions: tuple[str, ...] = (),
 ) -> str:
-    """把 agent 的 updates 流转成 stderr 进度，并返回最终回答。
-
-    model 节点有 tool_calls 时打印工具名和参数；没有 tool_calls 时把文本记为最终回答。
-    tools 节点打印工具名和截断后的结果摘要。
-    进度文本里的 secret 会替换成 [redacted]。
-    """
     final: str | None = None
     for update in agent.stream(
         {"messages": [{"role": "user", "content": task}]},
