@@ -5,7 +5,7 @@ import re
 import sys
 import textwrap
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,7 @@ from deepagents.backends import (
 )
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
@@ -47,10 +48,27 @@ EXECUTE_DESCRIPTION = (
 
 ARG_LIMIT = 500
 RESULT_LIMIT = 1000
+APPROVAL_PREVIEW_LIMIT = 2000
+GATED_TOOLS = ("execute", "write_file", "edit_file", "delete")
 
 
 class NoFinalAnswerError(RuntimeError):
     pass
+
+
+class ApprovalAborted(RuntimeError):
+    pass
+
+
+class InvalidApprovalRequestError(RuntimeError):
+    pass
+
+
+def _approval_gate() -> dict[str, dict[str, list[str]]]:
+    return {
+        name: {"allowed_decisions": ["approve", "reject"]}
+        for name in GATED_TOOLS
+    }
 
 
 def build_model(api_key: str, session: str | None) -> ChatOpenAI:
@@ -104,7 +122,9 @@ def build_system_prompt(resolved_path: Path) -> str:
         - 调用文件工具时必须显式给出路径：`ls`/`read_file` 给完整路径，`glob`/`grep` 的 `path` 不能省略，根目录写 `/`；不要依赖默认值。
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
-        命令是非交互式的。不要等待 stdin、提问或请求批准。
+        命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
+        {"、".join(GATED_TOOLS)} 由外层 CLI 在执行前处理审批；交互终端会询问用户，非交互或 --yes 时可能自动处理。
+        工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
         不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
         当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
         直接开始工作，最后给出简洁的最终答案。
@@ -116,7 +136,11 @@ def build_agent(
     model: ChatOpenAI,
     resolved_path: Path,
     checkpointer: Any = None,
+    *,
+    use_approval: bool = True,
 ):
+    if use_approval and checkpointer is None:
+        raise ValueError("approval gate requires a checkpointer")
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
@@ -167,6 +191,7 @@ def build_agent(
                 "middleware": [memory, shell_policy],
             }
         ],
+        interrupt_on=_approval_gate() if use_approval else None,
         checkpointer=checkpointer,
         debug=False,
     )
@@ -224,48 +249,225 @@ def _redact(value: str, secrets: tuple[str, ...]) -> str:
     return value
 
 
-def _write_progress(err: Any, line: str) -> None:
-    """把一行进度写到 err；stderr 关闭或编码失败时静默跳过，不影响最终回答。"""
-    try:
-        print(line, file=err)
-    except (OSError, UnicodeEncodeError):
-        pass
+def _preview(value: str, limit: int = APPROVAL_PREVIEW_LIMIT) -> str:
+    if len(value) <= limit:
+        return value
+    return f"{value[:limit]}...（已截断，共 {len(value)} 字符）"
+
+
+def _format_action(
+    name: str,
+    args: dict[str, Any],
+    redactions: tuple[str, ...],
+) -> list[str]:
+    if name == "execute" and isinstance(args.get("command"), str):
+        return [
+            "运行位置：你的机器，使用你的权限",
+            f"参数：{_redact(_format_args(args), redactions)}",
+        ]
+    if name == "delete" and isinstance(args.get("file_path"), str):
+        return [f"参数：{_redact(_format_args(args), redactions)}"]
+    if name == "write_file" and isinstance(args.get("file_path"), str):
+        lines = [f"文件：{_redact(str(args['file_path']), redactions)}"]
+        content = args.get("content")
+        if isinstance(content, str):
+            lines.append(f"内容预览：{_preview(_redact(content, redactions))}")
+        return lines
+    if name == "edit_file" and isinstance(args.get("file_path"), str):
+        lines = [f"文件：{_redact(str(args['file_path']), redactions)}"]
+        for label, key in (("替换前", "old_string"), ("替换后", "new_string")):
+            value = args.get(key)
+            if isinstance(value, str):
+                lines.append(f"{label}：{_preview(_redact(value, redactions))}")
+        if "replace_all" in args:
+            lines.append(f"全部替换：{'是' if args.get('replace_all') else '否'}")
+        return lines
+    return [_preview(_redact(_format_args(args), redactions))]
+
+
+def _print_progress(
+    node: str,
+    message: Any,
+    redactions: tuple[str, ...],
+) -> str | None:
+    """打印一条模型或工具更新；有最终回答时返回文本。"""
+    if node == "model":
+        tool_calls = getattr(message, "tool_calls", None) or []
+        if tool_calls:
+            for tool_call in tool_calls:
+                name = tool_call.get("name", "tool")
+                args = _truncate(
+                    _format_args(tool_call.get("args", {})),
+                    ARG_LIMIT,
+                )
+                print(_redact(f"tool: {name} {args}", redactions))
+            return None
+        text = _message_text(message).strip()
+        return text or None
+    if node == "tools":
+        name = getattr(message, "name", None) or "tool"
+        summary = _truncate(_message_text(message), RESULT_LIMIT)
+        print(_redact(f"tool: {name} {summary}", redactions))
+    return None
+
+
+def _stream_once(
+    agent: Any,
+    request: Any,
+    config: dict[str, Any],
+    redactions: tuple[str, ...],
+    final: str | None,
+) -> tuple[list[Any], str | None]:
+    """跑一次流，收集中断和最后一个最终回答。"""
+    pending: list[Any] = []
+    for update in agent.stream(request, config=config, stream_mode="updates"):
+        if not isinstance(update, dict):
+            continue
+        interrupts = update.get("__interrupt__")
+        if interrupts:
+            pending.extend(interrupts)
+            continue
+        for node, payload in update.items():
+            if not isinstance(payload, dict):
+                continue
+            for message in payload.get("messages", []) or []:
+                text = _print_progress(node, message, redactions)
+                if text:
+                    final = text
+    return pending, final
+
+
+def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
+    """校验一个审批请求，返回动作和审阅配置。"""
+    if not isinstance(value, dict):
+        raise InvalidApprovalRequestError("unexpected interrupt payload")
+    actions = value.get("action_requests")
+    configs = value.get("review_configs", [])
+    if not isinstance(actions, list) or not actions:
+        raise InvalidApprovalRequestError("approval request has no actions")
+    if not isinstance(configs, list) or len(configs) != len(actions):
+        raise InvalidApprovalRequestError(
+            "review config count does not match action count"
+        )
+    return actions, configs
+
+
+def _decisions_for(
+    actions: list[Any],
+    configs: list[Any],
+    decide: Callable[[dict[str, Any]], bool] | None,
+    show_actions: bool,
+    redactions: tuple[str, ...],
+) -> list[dict[str, str]]:
+    """逐个动作询问决定，并在恢复前校验整批。"""
+    decisions: list[dict[str, str]] = []
+    for index, action in enumerate(actions, 1):
+        if not isinstance(action, dict):
+            raise InvalidApprovalRequestError("invalid approval action")
+        name = action.get("name")
+        if not isinstance(name, str) or not name:
+            raise InvalidApprovalRequestError("approval action has no tool name")
+        args = action.get("args")
+        if not isinstance(args, dict):
+            args = {}
+
+        if show_actions and decide is not None:
+            print(f"[{index}/{len(actions)}] 需要批准：{name}", flush=True)
+            for line in _format_action(name, args, redactions):
+                print(line, flush=True)
+
+        approved = False if decide is None else decide(action)
+        if not isinstance(approved, bool):
+            raise InvalidApprovalRequestError(
+                "approver returned a non-boolean decision"
+            )
+
+        if decide is None:
+            print(f"rejected (non-interactive): {name}", flush=True)
+        else:
+            print(f"{'approved' if approved else 'rejected'}: {name}", flush=True)
+
+        decision = {"type": "approve" if approved else "reject"}
+        if decide is None:
+            decision["message"] = (
+                "Rejected automatically because this session is not "
+                "interactive and --yes was not passed. The tool was not "
+                "executed. Do not retry unless the user asks."
+            )
+        decisions.append(decision)
+
+    for action, review, decision in zip(actions, configs, decisions):
+        if not isinstance(review, dict):
+            raise InvalidApprovalRequestError("invalid review config")
+        if review.get("action_name") != action["name"]:
+            raise InvalidApprovalRequestError(
+                "review config does not match its action"
+            )
+        allowed = review.get("allowed_decisions")
+        if not isinstance(allowed, list):
+            raise InvalidApprovalRequestError(
+                "review config has no allowed decisions"
+            )
+        if decision["type"] not in allowed:
+            raise InvalidApprovalRequestError(
+                f"decision not allowed for {action['name']}"
+            )
+    return decisions
+
+
+def _build_resume(
+    pending: list[Any],
+    decide: Callable[[dict[str, Any]], bool] | None,
+    show_actions: bool,
+    redactions: tuple[str, ...],
+) -> dict[str, dict[str, list[dict[str, str]]]]:
+    """为所有待处理中断构造恢复映射。"""
+    resume: dict[str, dict[str, list[dict[str, str]]]] = {}
+    for interrupt in pending:
+        actions, configs = _approval_parts(getattr(interrupt, "value", None))
+        decisions = _decisions_for(
+            actions,
+            configs,
+            decide,
+            show_actions,
+            redactions,
+        )
+        interrupt_id = getattr(interrupt, "id", None)
+        if not isinstance(interrupt_id, str) or not interrupt_id:
+            raise InvalidApprovalRequestError("interrupt has no id")
+        resume[interrupt_id] = {"decisions": decisions}
+    return resume
+
+
+def _resume_command(
+    pending: list[Any],
+    resume: dict[str, dict[str, list[dict[str, str]]]],
+) -> Command:
+    """单个中断用官方 decisions 数组，多个中断用 ID 映射。"""
+    if len(pending) == 1:
+        return Command(resume={"decisions": resume[pending[0].id]["decisions"]})
+    return Command(resume=resume)
 
 
 def run(
     agent: Any,
     task: str,
     config: dict[str, Any],
-    err: Any,
     redactions: tuple[str, ...] = (),
+    decide: Callable[[dict[str, Any]], bool] | None = None,
+    show_actions: bool = True,
 ) -> str:
+    """运行一次任务，遇到审批暂停时继续，直到拿到最终回答。"""
     final: str | None = None
-    for update in agent.stream(
-        {"messages": [{"role": "user", "content": task}]},
-        config=config,
-        stream_mode="updates",
-    ):
-        if not isinstance(update, dict):
-            continue
-        for node, payload in update.items():
-            if not isinstance(payload, dict):
-                continue
-            for message in payload.get("messages", []) or []:
-                if node == "model":
-                    tool_calls = getattr(message, "tool_calls", None) or []
-                    if tool_calls:
-                        for tool_call in tool_calls:
-                            name = tool_call.get("name", "tool")
-                            args = _truncate(_format_args(tool_call.get("args", {})), ARG_LIMIT)
-                            _write_progress(err, _redact(f"tool: {name} {args}", redactions))
-                    else:
-                        text = _message_text(message).strip()
-                        if text:
-                            final = text
-                elif node == "tools":
-                    name = getattr(message, "name", None) or "tool"
-                    summary = _truncate(_message_text(message), RESULT_LIMIT)
-                    _write_progress(err, _redact(f"tool: {name} {summary}", redactions))
+    request: Any = {"messages": [{"role": "user", "content": task}]}
+
+    while True:
+        pending, final = _stream_once(agent, request, config, redactions, final)
+        if not pending:
+            break
+
+        resume = _build_resume(pending, decide, show_actions, redactions)
+        request = _resume_command(pending, resume)
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from oh_my_minicode import cli
-from oh_my_minicode.agent import NoFinalAnswerError
+from oh_my_minicode.agent import ApprovalAborted, NoFinalAnswerError
 
 
 def _install_stubs(
@@ -14,9 +14,11 @@ def _install_stubs(
     final: str = "final",
     error: Exception | None = None,
     progress: str = "tool: execute finished\n",
+    interactive: bool = False,
 ) -> dict[str, object]:
     recorded: dict[str, object] = {}
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    monkeypatch.setattr(cli, "_is_interactive", lambda: interactive)
 
     def fake_instrument(name: str):
         recorded.setdefault("instrument", []).append(name)
@@ -41,13 +43,22 @@ def _install_stubs(
         recorded["checkpointer"] = checkpointer
         return "agent"
 
-    def fake_run(agent: object, task: str, config: dict, err: object, redactions=()) -> str:
+    def fake_run(
+        agent: object,
+        task: str,
+        config: dict,
+        redactions=(),
+        decide=None,
+        show_actions=True,
+    ) -> str:
         recorded["task"] = task
         recorded["config"] = config
         recorded["redactions"] = redactions
+        recorded["decide"] = decide
+        recorded["show_actions"] = show_actions
         if error is not None:
             raise error
-        err.write(progress)  # type: ignore[attr-defined]
+        print(progress, end="")
         return final
 
     monkeypatch.setattr(cli.tracekit, "instrument", fake_instrument)
@@ -59,15 +70,19 @@ def _install_stubs(
     return recorded
 
 
-def test_main_writes_only_final_answer_to_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+def test_main_writes_progress_and_final(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
     recorded = _install_stubs(monkeypatch)
 
     code = cli.main(["--path", str(tmp_path), "--session", "s", "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out == "final\n"
-    assert "tool: execute finished" in captured.err
+    assert "tool: execute finished" in captured.out
+    assert "final" in captured.out
     assert "instrument" not in recorded
     assert "export" not in recorded
 
@@ -88,6 +103,8 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
         "recursion_limit": 100,
     }
     assert recorded["redactions"] == ("dummy",)
+    assert recorded["decide"] is None
+    assert recorded["show_actions"] is False
     assert recorded["checkpointer"] == "saver"
     assert recorded["checkpointer_session"] == "custom"
     assert recorded["instrument"] == ["omn:custom"]
@@ -201,9 +218,11 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "--path",
         "--session",
         "--trace",
+        "--yes",
         "OPENCODE_GO_API_KEY",
         ".omn/",
         "shell",
+        "审批",
         "策略",
     ):
         assert expected in text
@@ -240,3 +259,147 @@ def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
     assert recorded["path"] == Path.cwd().resolve()
     assert recorded["session"] == "default"
     assert recorded["checkpointer_session"] == "default"
+
+
+def test_yes_flag_auto_approves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    recorded = _install_stubs(monkeypatch)
+
+    code = cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
+
+    assert code == 0
+    decide = recorded["decide"]
+    assert callable(decide)
+    assert decide({"name": "execute", "args": {}}) is True
+    assert recorded["show_actions"] is False
+
+
+class FakeInput:
+    def __init__(self, value: str | None = None, error: Exception | None = None):
+        self.value = value
+        self.error = error
+
+    def readline(self) -> str:
+        if self.error is not None:
+            raise self.error
+        assert self.value is not None
+        return self.value
+
+
+def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput())
+    decider = cli._make_decider(False, False)
+    assert decider is None
+
+    auto = cli._make_decider(True, False)
+    assert auto is not None
+    assert auto({"name": "execute", "args": {}}) is True
+
+
+@pytest.mark.parametrize("answer", ["y\n", "yes\n", "Y\n", " yes \n"])
+def test_tty_decider_accepts_yes(
+    answer: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
+    decider = cli._make_decider(False, True)
+    assert decider is not None
+
+    assert decider({"name": "execute", "args": {}}) is True
+    captured = capsys.readouterr()
+    assert "批准执行？[y/N]" in captured.out
+
+
+@pytest.mark.parametrize("answer", ["\n", "n\n", "no\n", "all\n", "是\n"])
+def test_tty_decider_rejects_other_answers(
+    answer: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
+    decider = cli._make_decider(False, True)
+    assert decider is not None
+
+    assert decider({"name": "execute", "args": {}}) is False
+
+
+def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
+    decider = cli._make_decider(False, True)
+    assert decider is not None
+
+    with pytest.raises(ApprovalAborted):
+        decider({"name": "execute", "args": {}})
+
+
+def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
+    decider = cli._make_decider(False, True)
+    assert decider is not None
+
+    with pytest.raises(ApprovalAborted):
+        decider({"name": "execute", "args": {}})
+
+
+def test_approval_abort_exits_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch, error=ApprovalAborted("approval aborted"))
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert "approval aborted" in captured.err
+
+
+def test_non_tty_prints_startup_notice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch, interactive=False)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "非交互环境" in captured.err
+    assert " --yes " in captured.err
+
+
+def test_interactive_main_wires_decider_and_actions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    recorded = _install_stubs(monkeypatch, interactive=True)
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput("y\n"))
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    decide = recorded["decide"]
+    assert code == 0
+    assert callable(decide)
+    assert decide({"name": "execute", "args": {}}) is True
+    assert recorded["show_actions"] is True
+    captured = capsys.readouterr()
+    assert "final" in captured.out
+    assert "批准执行？[y/N]" in captured.out
+
+
+def test_keyboard_interrupt_exits_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch, error=KeyboardInterrupt())
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert "interrupted" in captured.err
