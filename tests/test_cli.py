@@ -17,6 +17,9 @@ def _install_stubs(
     recorded: dict[str, object] = {}
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
 
+    def fake_instrument(name: str):
+        recorded.setdefault("instrument", []).append(name)
+
     def fake_build_model(api_key: str, session: str):
         recorded["api_key"] = api_key
         recorded["session"] = session
@@ -42,6 +45,7 @@ def _install_stubs(
         err.write(progress)  # type: ignore[attr-defined]
         return final
 
+    monkeypatch.setattr(cli.tracekit, "instrument", fake_instrument)
     monkeypatch.setattr(cli, "build_model", fake_build_model)
     monkeypatch.setattr(cli, "build_checkpointer", fake_checkpointer)
     monkeypatch.setattr(cli, "build_agent", fake_build_agent)
@@ -50,7 +54,7 @@ def _install_stubs(
 
 
 def test_main_writes_only_final_answer_to_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    recorded = _install_stubs(monkeypatch)
 
     code = cli.main(["--path", str(tmp_path), "--session", "s", "--task", "hello"])
 
@@ -58,12 +62,15 @@ def test_main_writes_only_final_answer_to_stdout(tmp_path: Path, monkeypatch: py
     assert code == 0
     assert captured.out == "final\n"
     assert "tool: execute finished" in captured.err
+    assert "instrument" not in recorded
 
 
 def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     recorded = _install_stubs(monkeypatch)
 
-    code = cli.main(["--path", str(tmp_path), "--session", "custom", "--task", "hello"])
+    code = cli.main(
+        ["--path", str(tmp_path), "--session", "custom", "--task", "hello", "--trace"]
+    )
 
     assert code == 0
     assert recorded["path"] == tmp_path.resolve()
@@ -76,6 +83,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["redactions"] == ("dummy",)
     assert recorded["checkpointer"] == "saver"
     assert recorded["checkpointer_session"] == "custom"
+    assert recorded["instrument"] == ["omn:custom"]
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -88,7 +96,7 @@ def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
 
 def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    recorded = _install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
@@ -97,6 +105,7 @@ def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert code == 2
     assert captured.out == ""
     assert "OPENCODE_GO_API_KEY" in captured.err
+    assert "instrument" not in recorded
 
 
 def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -126,7 +135,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
 
     text = capsys.readouterr().out
     assert exc.value.code == 0
-    for expected in ("--task", "--path", "--session", "OPENCODE_GO_API_KEY", ".omn/", "shell"):
+    for expected in ("--task", "--path", "--session", "--trace", "OPENCODE_GO_API_KEY", ".omn/", "shell"):
         assert expected in text
 
 

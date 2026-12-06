@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import tracekit
+
 from oh_my_minicode.agent import build_agent, build_checkpointer, build_model, run
 
 KEY_ENV = "OPENCODE_GO_API_KEY"
@@ -27,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         default="default",
         help="会话名称（默认：default）。",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="用 Tracekit 记录并签名本次运行（默认关闭）。",
     )
     parser.add_argument("--task", required=True, help="要执行的任务。")
     return parser
@@ -58,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        if args.trace:
+            tracekit.instrument(f"omn:{args.session}")
         model = build_model(api_key, args.session)
         with build_checkpointer(path, args.session) as checkpointer:
             agent = build_agent(model, path, checkpointer=checkpointer)
