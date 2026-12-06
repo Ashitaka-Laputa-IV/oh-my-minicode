@@ -325,10 +325,7 @@ def _stream_once(
             continue
         interrupts = update.get("__interrupt__")
         if interrupts:
-            if isinstance(interrupts, (tuple, list)):
-                pending.extend(interrupts)
-            else:
-                pending.append(interrupts)
+            pending.extend(interrupts)
             continue
         for node, payload in update.items():
             if not isinstance(payload, dict):
