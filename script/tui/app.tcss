@@ -1,0 +1,118 @@
+Screen {
+    layout: vertical;
+}
+
+#body {
+    height: 1fr;
+}
+
+#sidebar {
+    width: 34;
+    min-width: 28;
+    border-right: solid $panel;
+}
+
+#filter {
+    margin: 1 1 0 1;
+}
+
+#toolbar {
+    height: auto;
+    margin: 1;
+}
+
+.toolbar-row {
+    height: auto;
+}
+
+.toolbar-row Button {
+    width: 1fr;
+    min-width: 8;
+    margin-right: 1;
+}
+
+#tree {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#main {
+    width: 1fr;
+    padding: 1 2;
+}
+
+.banner {
+    color: yellow;
+    height: auto;
+    margin-bottom: 1;
+}
+
+#pane {
+    height: 1fr;
+}
+
+#session-header {
+    height: auto;
+    padding-bottom: 1;
+}
+
+.warning {
+    color: yellow;
+    height: auto;
+}
+
+.warning-button {
+    display: none;
+    margin-bottom: 1;
+}
+
+#log {
+    height: 1fr;
+    border: solid $panel;
+}
+
+#task {
+    height: 5;
+    margin-top: 1;
+}
+
+#composer-actions {
+    height: auto;
+    margin-top: 1;
+    align: left middle;
+}
+
+#status {
+    width: 1fr;
+    content-align: right middle;
+}
+
+.dialog {
+    width: 70;
+    max-width: 90%;
+    height: auto;
+    padding: 1 2;
+    border: thick $accent;
+    background: $surface;
+}
+
+.dialog-title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.dialog-note {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.error {
+    color: red;
+    height: auto;
+}
+
+.actions {
+    height: auto;
+    margin-top: 1;
+    align: right middle;
+}
