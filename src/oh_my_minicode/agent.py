@@ -21,7 +21,7 @@ from deepagents.backends import CompositeBackend, FilesystemBackend, StateBacken
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from oh_my_minicode.backend import PolicyBackend
+from oh_my_minicode.backend import PolicyBackend, PolicyCompositeBackend
 
 DEFAULT_MODEL = "hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
@@ -63,7 +63,7 @@ def build_model(api_key: str, session: str | None) -> ChatOpenAI:
 
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
-    return CompositeBackend(
+    return PolicyCompositeBackend(
         default=PolicyBackend(root_dir=resolved_path, inherit_env=True),
         routes={
             # Filesystem permissions reject execution-capable defaults unless
@@ -126,8 +126,20 @@ def build_agent(
         permissions=[
             FilesystemPermission(
                 operations=["read", "write"],
-                paths=["/.env.example", "/.env.sample", "/.env.template"],
+                paths=[
+                    "/.env.example",
+                    "/.env.sample",
+                    "/.env.template",
+                    "/**/.env.example",
+                    "/**/.env.sample",
+                    "/**/.env.template",
+                ],
                 mode="allow",
+            ),
+            FilesystemPermission(
+                operations=["read"],
+                paths=["/**/.env", "/**/.env.*", "/**/.git/**"],
+                mode="deny",
             ),
             FilesystemPermission(
                 operations=["read"],

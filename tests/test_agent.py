@@ -23,7 +23,7 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
-from oh_my_minicode.backend import PolicyBackend
+from oh_my_minicode.backend import PolicyBackend, PolicyCompositeBackend
 
 
 class FakeModel(BaseChatModel):
@@ -520,18 +520,46 @@ def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
 def test_build_backend_uses_policy_backend(tmp_path: Path):
     backend = build_backend(tmp_path)
 
+    assert isinstance(backend, PolicyCompositeBackend)
     assert isinstance(backend.default, PolicyBackend)
     assert "/" in backend.routes
     assert "/large_tool_results/" in backend.routes
     assert "/conversation_history/" in backend.routes
 
 
+def test_file_route_supports_non_read_tools(tmp_path: Path):
+    (tmp_path / "app.py").write_text("SENTINEL", encoding="utf-8")
+    backend = build_backend(tmp_path)
+
+    glob_paths = [match["path"] for match in backend.glob("**/*.py").matches or []]
+    grep_paths = [match["path"] for match in backend.grep("SENTINEL", path="/").matches or []]
+    ls_paths = [entry["path"] for entry in backend.ls("/").entries or []]
+
+    assert glob_paths == ["/app.py"]
+    assert grep_paths == ["/app.py"]
+    assert "/app.py" in ls_paths
+
+    result = backend.edit("/app.py", "SENTINEL", "CHANGED")
+    assert result.error is None
+    assert backend.read("/app.py").file_data["content"] == "CHANGED"
+
+
 def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
     (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("LOCAL=1", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]", encoding="utf-8")
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "apps" / ".env").write_text("NESTED=1", encoding="utf-8")
     fake = FakeModel(
         responses=[
             _tool_call("read_file", {"file_path": "/.env"}, "c1"),
-            _tool_call("delete", {"file_path": "/"}, "c2"),
+            _tool_call("read_file", {"file_path": "/.env.local"}, "c2"),
+            _tool_call("read_file", {"file_path": "/.git/config"}, "c3"),
+            _tool_call("read_file", {"file_path": "/apps/.env"}, "c4"),
+            _tool_call("write_file", {"file_path": "/.env", "content": "X=1"}, "c5"),
+            _tool_call("write_file", {"file_path": "/.git/config", "content": "x"}, "c6"),
+            _tool_call("delete", {"file_path": "/"}, "c7"),
             _final(),
         ]
     )
@@ -542,6 +570,8 @@ def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
     assert "permission denied" in progress.lower()
     assert tmp_path.exists()
     assert (tmp_path / ".env").read_text(encoding="utf-8") == "SECRET=1"
+    assert (tmp_path / ".git" / "config").read_text(encoding="utf-8") == "[core]"
+    assert (tmp_path / "apps" / ".env").read_text(encoding="utf-8") == "NESTED=1"
 
 
 def test_file_permissions_allow_build_and_example(tmp_path: Path):

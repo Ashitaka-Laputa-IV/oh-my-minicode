@@ -66,9 +66,9 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 `execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `PolicyBackend` 的固定黑名单：破坏性删除、推 main/强推、丢弃未提交修改、读取 `.env`/私钥/环境变量、提权等常见高危命令会被拒绝。拒绝会作为工具错误返回，agent 可以换一种做法或说明限制。
 
-文件工具另有一层最小的 `FilesystemPermission`：`/.env`、`/.env.*`、`/.git` 的读取会被拒绝，`/.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`/.env.example` 等模板放行。
+文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
-这不是沙箱：字符串匹配可以被嵌套 shell、解释器、编码或脚本绕过；文件工具只保护上述路径，其他密钥文件仍可能被读取，`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：字符串匹配可以被嵌套 shell、解释器、编码或脚本绕过；命令文本里出现 `.env`、`.pem`、`token.js` 等路径时也会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`env`/`command`/`nohup`/`time` 这类简单包装会先剥离，但嵌套 shell 仍可绕过。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 

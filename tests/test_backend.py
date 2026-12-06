@@ -31,11 +31,22 @@ def test_allowed_command_runs(tmp_path: Path):
     assert "policy-ok" in result.output
 
 
-def test_timeout_is_preserved_for_allowed_and_denied_commands(tmp_path: Path):
+def test_timeout_is_preserved_for_allowed_and_denied_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     backend = PolicyBackend(root_dir=tmp_path, inherit_env=True)
+    timeouts: list[int | None] = []
+    original = type(backend)._execute
+
+    def spy(self, command, *, timeout, cancellation_event=None):
+        timeouts.append(timeout)
+        return original(self, command, timeout=timeout, cancellation_event=cancellation_event)
+
+    monkeypatch.setattr(type(backend), "_execute", spy)
 
     result = backend.execute("python -c \"print('policy-ok')\"", timeout=5)
     assert result.exit_code == 0
+    assert timeouts == [5]
 
     with pytest.raises(PolicyDenied):
         backend.execute("rm -rf /", timeout=5)
@@ -66,10 +77,26 @@ def test_internal_matcher_error_fails_closed(tmp_path: Path, monkeypatch: pytest
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("oh_my_minicode.backend.check_command", broken)
+    monkeypatch.setattr("oh_my_minicode.policy._check_segment", broken)
 
     with pytest.raises(PolicyDenied):
         backend.execute("echo ok")
+
+
+def test_workspace_root_is_passed_to_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    backend = PolicyBackend(root_dir=tmp_path, inherit_env=True)
+    seen: list[tuple[str, Path]] = []
+
+    def capture(command: str, cwd: Path) -> str:
+        seen.append((command, cwd))
+        return "策略拒绝：test"
+
+    monkeypatch.setattr("oh_my_minicode.backend.check_command", capture)
+
+    with pytest.raises(PolicyDenied):
+        backend.execute("echo ok")
+
+    assert seen == [("echo ok", backend.cwd)]
 
 
 def test_denial_text_does_not_echo_command(tmp_path: Path):

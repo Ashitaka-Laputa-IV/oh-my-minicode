@@ -17,6 +17,7 @@ from oh_my_minicode.policy import check_command
         "rm -rf ..",
         "rm -rf ../other-repo",
         "rm -rf .git",
+        "rm -rf build/*",
         "rm -r -f /",
         "rm --recursive --force /",
         "rd /s /q C:\\",
@@ -38,6 +39,8 @@ from oh_my_minicode.policy import check_command
         "git push --mirror",
         "git push --force origin feat/x",
         "git push -f origin feat/x",
+        "git push origin +feat/x",
+        "git push origin +main",
         "git push",
         "git push origin",
         "git push origin HEAD",
@@ -48,8 +51,28 @@ from oh_my_minicode.policy import check_command
         "git clean -fdx",
         "git checkout -- .",
         "git checkout .",
+        "git checkout -- ./",
+        "git checkout -- *",
+        "git checkout HEAD -- .",
+        "git checkout -f",
         "git restore .",
+        "git restore :/",
+        "git restore ./",
+        "git restore *",
         "cat .env",
+        "cat .env|head",
+        "cat .env;echo",
+        "cat .env.local",
+        "cat .env.example.bak",
+        "cat .env.sample.prod",
+        "echo ${GH_TOKEN}",
+        "echo ${env:GH_TOKEN}",
+        "printenv GH_TOKEN",
+        "printenv OPENCODE_GO_API_KEY",
+        "set OPENCODE_GO_API_KEY",
+        "set GH_TOKEN",
+        "Get-Item Env:GH_TOKEN",
+        "env > out.txt",
         "type .env",
         "Get-Content .env",
         "cat config.pem",
@@ -104,9 +127,16 @@ def test_denied(command: str, tmp_path: Path):
         "gh pr view 12",
         "git commit -m \"don't push main\"",
         "git stash",
+        "git stash push",
+        "git stash push -m wip",
+        "git log --grep push",
+        "git restore --staged .",
+        "git clean -nd",
         "git status",
         "git diff",
+        "Remove-Item -Recurse build",
         "cat .env.example",
+        "cat README.env",
         "cat README.md",
         "env FOO=bar python -c \"print('ok')\"",
         "set FOO=bar",
@@ -124,12 +154,32 @@ def test_allowed(command: str, tmp_path: Path):
 def test_delete_targets_are_resolved_against_workspace(tmp_path: Path):
     build = tmp_path / "build"
     build.mkdir()
+    outside = tmp_path.parent / "outside"
+    outside.mkdir(exist_ok=True)
 
     assert check_command(f"rm -rf {tmp_path}", tmp_path) is not None
     assert check_command(f"rm -rf {build}", tmp_path) is None
     assert check_command(f"rm -rf {tmp_path.parent}", tmp_path) is not None
     assert check_command(f"rm -rf {build / 'cache'}", tmp_path) is None
     assert check_command(f"rm -rf {tmp_path / '.git'}", tmp_path) is not None
+    assert check_command(f"cd {outside} && rm -rf child", tmp_path) is not None
+    assert check_command(f"cd {tmp_path} && rm -rf .", tmp_path) is not None
+    assert check_command(f"cd {build} && rm -rf .", tmp_path) is None
+    assert check_command(f"cd {tmp_path / '.git'} && rm -rf objects", tmp_path) is not None
+    assert check_command("cd $UNKNOWN && rm -rf .", tmp_path) is not None
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
+def test_cd_changes_push_branch_context(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+
+    assert check_command(f"cd {repo.as_posix()} && git push", tmp_path) is not None
+
+    subprocess.run(["git", "checkout", "-q", "-b", "feat/x"], cwd=repo, check=True)
+
+    assert check_command(f"cd {repo.as_posix()} && git push", tmp_path) is None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")

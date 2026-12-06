@@ -15,7 +15,7 @@
 ## 会不会被其他中间件绕过
 
 - `execute` 不会被路由、memory、文件工具绕过：`CompositeBackend.execute` 永远走默认 backend，而默认就是 `PolicyBackend`；子代理拿同一个 backend。memory 只读 `AGENTS.md`，不执行命令。
-- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
+- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。`PolicyCompositeBackend` 在根 `glob`/`grep` 时只查一次，避免重复结果。`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")`、`read_file("/apps/.env")`、`write_file("/.env")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
 
 ## 改哪里
 
@@ -26,10 +26,10 @@
 
 ## 拦什么
 
-- 删除：`rm`、`rd`/`rmdir`、`del`、`Remove-Item` 的递归加强制形式；目标解析后是根、家目录、工作区根/祖先/工作区外、`.git`。`rm -rf build` 放行。
-- git 远端：`gh pr merge`、推 main/master、`--force`/`-f`、`--all`/`--mirror`；`-C` 和当前分支也解析。功能分支的 `--force-with-lease` 放行。
-- git 工作区：`git reset --hard`、`git clean -f`/`-fd`/`-fdx`、`git checkout -- .`、`git restore .` 拒绝；`git stash`、`git commit` 放行。
-- 密钥：`.env`（模板除外）、`*.pem`、SSH/AWS/gh-apps、`token.js`、`gh auth token`、裸 `env`/`printenv`/`set`、`GH_TOKEN`/`GITHUB_TOKEN` 等。宽规则按你的“拒绝”保留。
+- 删除：`rm`、`rd`/`rmdir`、`del`、`Remove-Item` 的递归加强制形式；目标按有效工作目录解析后是根、家目录、工作区根/祖先/工作区外、通配路径、`.git`。`cd <工作区外> && rm -rf child` 也会被拒；`rm -rf build` 放行。
+- git 远端：`gh pr merge`、推 main/master、`--force`/`-f`/短选项簇含 `f`/`+refspec`、`--all`/`--mirror`；`-C`、`--git-dir`/`--work-tree`、当前分支和 `cd` 后的目录都解析。`git stash push` 不算 push；功能分支的 `--force-with-lease` 放行。
+- git 工作区：`git reset --hard`、`git clean -f`/`-fd`/`-fdx`、`git checkout -- .`/`-- ./`/`-- *`/`HEAD -- .`/`-f`、`git restore .`/`:/`/`./`/`*` 拒绝；`git stash`、`git stash push`、`git restore --staged .`、`git clean -nd`、`git commit` 放行。
+- 密钥：`.env`（完整模板名除外；`.env.example.bak` 仍拒绝）、`*.pem`、SSH/AWS/gh-apps、`.git/config`、`token.js`、`gh auth token`、裸 `env`/`printenv`/`set`、`printenv`/`set` 的已知秘密变量、`${GH_TOKEN}`/`Env:GH_TOKEN` 等。宽规则按你的“拒绝”保留。
 - 文件工具：`FilesystemPermission` 拒绝 `/.env.*` 读，以及 `/.env`、`/.git`、`/.git/**` 读写；模板文件放行。`/.env.*` 不做写拒绝，否则 `delete("/build")` 也会被挡住。
   原因：deepagents 的递归删除检查只保守判断“write deny 的 pattern 是否可能覆盖被删子树”。`/.env.*` 的通配符在根目录段，锚是 `/`，它会被当成可能覆盖 `/build`，于是 `delete("/build")` 被拒。读拒绝不参与 delete 检查，所以 `.env.*` 只做读拒绝。源码依据：`_glob_anchor` 对 `/.env.*` 返回 `/`，`_wildcard_delete_overlap` 对 anchor `/` 直接返回 True；官方 permissions 文档也写了目录删除是 all-or-nothing，bulk delete 按锚点保守判断。
 - 提权：`sudo`/`runas`、`reg add/delete`、`sc create/delete/...`、`Set-ExecutionPolicy`、`bcdedit`、`chmod -R 777 /`。
