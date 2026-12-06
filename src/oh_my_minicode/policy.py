@@ -32,55 +32,11 @@ _CHECK_ERROR_REASON = "策略拒绝：策略检查失败，已拒绝执行；请
 _SECRET_NAME = r"[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIAL)[A-Za-z0-9_]*"
 
 _ALLOWED_COMMANDS = frozenset(
-    {
-        "bun",
-        "cargo",
-        "cat",
-        "cd",
-        "chdir",
-        "curl",
-        "date",
-        "diff",
-        "dir",
-        "dotnet",
-        "echo",
-        "env",
-        "export",
-        "find",
-        "gh",
-        "git",
-        "go",
-        "gradle",
-        "grep",
-        "head",
-        "java",
-        "ls",
-        "make",
-        "mvn",
-        "node",
-        "npm",
-        "npx",
-        "pnpm",
-        "popd",
-        "printf",
-        "ps",
-        "pushd",
-        "pwd",
-        "pytest",
-        "python",
-        "python3",
-        "rg",
-        "rm",
-        "ruff",
-        "tail",
-        "tr",
-        "uv",
-        "wc",
-        "where",
-        "which",
-        "whoami",
-        "yarn",
-    }
+    """
+    bun cargo cat cd chdir curl date diff dir dotnet echo env export find gh git
+    go gradle grep head java ls make mvn node npm npx pnpm popd printf ps pushd
+    pwd pytest python python3 rg rm ruff tail tr uv wc where which whoami yarn
+    """.split()  # noqa: SIM905 - 一行放完比 40 行列表更好读
 )
 _PATH_RULES = (
     re.compile(r"(?<![\w.-])\.env(?![.\w-])", re.IGNORECASE),
