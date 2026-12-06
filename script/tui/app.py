@@ -9,7 +9,8 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Header, Input, Static, TextArea, Tree
+from textual.theme import Theme
+from textual.widgets import Button, Input, Static, TextArea, Tree
 from textual.worker import Worker
 
 from .models import (
@@ -34,7 +35,41 @@ from .screens import (
     RecoveryScreen,
 )
 from .store import StateCorruptError, StateStore, StateVersionError, default_state_root
-from .widgets import SessionPane
+from .widgets import STATUS_COLORS, SessionPane
+
+OPENCODE_THEME = Theme(
+    name="opencode",
+    primary="#8b5cf6",
+    secondary="#7699fe",
+    warning="#f5a742",
+    error="#ef6c6c",
+    success="#9ee77a",
+    accent="#8b5cf6",
+    foreground="#ffffff",
+    background="#080808",
+    surface="#141419",
+    panel="#202024",
+    boost="#202024",
+    dark=True,
+    variables={
+        "border": "#202024",
+        "border-blurred": "#141419",
+        "text-muted": "#808080",
+        "text-disabled": "#606060",
+        "scrollbar": "#606060",
+        "scrollbar-background": "#080808",
+        "scrollbar-hover": "#808080",
+        "scrollbar-active": "#8b5cf6",
+        "block-cursor-background": "#2a2147",
+        "block-cursor-foreground": "#ffffff",
+        "block-cursor-blurred-background": "#1d1733",
+        "block-cursor-blurred-foreground": "#ffffff",
+        "input-cursor-background": "#8b5cf6",
+        "input-cursor-foreground": "#080808",
+        "primary-muted": "#2b2147",
+    },
+)
+PROJECT_COLORS = ("#8b5cf6", "#7699fe", "#9ee77a", "#ecb081", "#ef6c6c")
 
 
 @dataclass(frozen=True)
@@ -62,6 +97,8 @@ class OmnTuiApp(App):
         validate_paths: bool = True,
     ) -> None:
         super().__init__()
+        self.register_theme(OPENCODE_THEME)
+        self.theme = OPENCODE_THEME.name
         self.state_root = Path(state_root) if state_root else default_state_root()
         self.repo_root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[2]
         self.runner_factory = runner_factory or (
@@ -92,7 +129,6 @@ class OmnTuiApp(App):
         self._filter_timer = None
 
     def compose(self) -> ComposeResult:
-        yield Header()
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
                 yield Input(placeholder="Filter projects and sessions", id="filter")
@@ -101,9 +137,12 @@ class OmnTuiApp(App):
                         yield Button("+ Project", id="add-project")
                         yield Button("+ Session", id="add-session")
                     with Horizontal(classes="toolbar-row"):
-                        yield Button("Edit args", id="edit-args")
+                        yield Button("Args", id="edit-args")
                         yield Button("Delete", id="delete")
-                yield Tree("sessions", id="tree")
+                tree = Tree("sessions", id="tree")
+                tree.show_root = False
+                tree.show_guides = False
+                yield tree
             with Vertical(id="main"):
                 yield Static("", id="banner", classes="banner", markup=False)
                 yield SessionPane()
@@ -190,37 +229,35 @@ class OmnTuiApp(App):
 
     def _project_label(self, project: Project) -> Text:
         label = self._labels.get(project.id, Path(project.path).name or project.path)
-        text = Text.assemble(Text(label, style="bold"), Text(f" ({len(project.sessions)})", style="dim"))
+        index = next(
+            (index for index, item in enumerate(self.state.projects) if item.id == project.id),
+            0,
+        )
+        color = PROJECT_COLORS[index % len(PROJECT_COLORS)]
+        text = Text.assemble(
+            Text(label, style="bold #ffffff"),
+            Text(f"  {len(project.sessions)}", style=f"bold {color}"),
+        )
         running = sum(
             1
             for session in project.sessions
             if self._status.get(self._key(project.id, session.id)) in {"starting", "running", "canceling"}
         )
         if running:
-            text.append(Text(f" · {running} running", style="yellow"))
+            text.append(Text(f" ●{running}", style="#7699fe"))
         if project.id in self._missing:
-            text.append(Text(" ⚠", style="red"))
+            text.append(Text(" !", style="#f5a742"))
         return text
 
     def _session_label(self, project: Project, session: Session) -> Text:
         status = self._status.get(self._key(project.id, session.id), "idle")
-        colors = {
-            "starting": "yellow",
-            "running": "yellow",
-            "canceling": "yellow",
-            "succeeded": "green",
-            "failed": "red",
-            "rejected": "red",
-            "cannot_start": "red",
-            "interrupted": "dark_orange",
-            "kill_unconfirmed": "red",
-            "canceled": "grey50",
-            "idle": "grey50",
-        }
         marker = "●" if status != "idle" else "○"
-        text = Text.assemble(Text(f"{marker} ", style=colors.get(status, "grey50")), Text(session.name))
+        text = Text.assemble(
+            Text(f"{marker} ", style=STATUS_COLORS.get(status, "#606060")),
+            Text(session.name, style="#d0d0d0"),
+        )
         if self._key(project.id, session.id) in self._stale:
-            text.append(Text(" ⚠", style="red"))
+            text.append(Text(" !", style="#f5a742"))
         return text
 
     def _rebuild_tree(self) -> None:
@@ -282,7 +319,7 @@ class OmnTuiApp(App):
             pane = self.query_one(SessionPane)
             project = find_project(self.state, self.selected_project_id)
             if project is not None:
-                pane.query_one("#session-header", Static).update(f"{project.path}\nNo session selected")
+                pane.set_header("No session selected", path=project.path)
                 pane.clear_log()
                 pane.set_status("idle")
                 pane.set_warning("Add or select a session.")
@@ -317,7 +354,7 @@ class OmnTuiApp(App):
             if not self.state.projects
             else "Select a session"
         )
-        pane.query_one("#session-header", Static).update(message)
+        pane.set_header(message)
         pane.clear_log()
         pane.set_status("idle")
         pane.set_warning("")

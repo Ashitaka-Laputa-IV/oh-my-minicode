@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import Path
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -9,25 +10,61 @@ from textual.widgets import Button, RichLog, Static, TextArea
 
 from .models import Project, Session
 
+ACCENT = "#8b5cf6"
+PRIMARY = "#7699fe"
+DIM = "#606060"
+MUTED = "#808080"
+SURFACE = "#141419"
+STATUS_COLORS = {
+    "starting": PRIMARY,
+    "running": PRIMARY,
+    "canceling": "#f5a742",
+    "succeeded": "#9ee77a",
+    "failed": "#ef6c6c",
+    "rejected": "#ef6c6c",
+    "cannot_start": "#ef6c6c",
+    "interrupted": "#f5a742",
+    "kill_unconfirmed": "#ef6c6c",
+    "canceled": MUTED,
+    "idle": DIM,
+}
+
 
 class TaskInput(TextArea):
     def __init__(self) -> None:
-        super().__init__(id="task")
+        super().__init__(
+            id="task",
+            placeholder="Ask anything...",
+            highlight_cursor_line=False,
+        )
 
 
 class SessionPane(Vertical):
     def __init__(self) -> None:
         super().__init__(id="pane")
+        self._header_title = ""
+        self._header_status = "idle"
+        self._header_has_status = False
 
     def compose(self) -> ComposeResult:
         yield Static("Select a session", id="session-header", markup=False)
         yield Static("", id="warning", classes="warning", markup=False)
         yield Button("Confirm stopped", id="confirm-stopped", classes="warning-button")
-        yield RichLog(id="log", max_lines=5000, markup=False, auto_scroll=True)
-        yield TaskInput()
-        with Horizontal(id="composer-actions"):
-            yield Button("Send", id="send", variant="primary")
-            yield Button("Cancel", id="cancel", variant="error")
+        yield RichLog(
+            id="log",
+            max_lines=5000,
+            markup=False,
+            auto_scroll=True,
+            wrap=True,
+            min_width=1,
+        )
+        with Vertical(id="composer"):
+            yield TaskInput()
+            with Horizontal(id="composer-actions"):
+                yield Button("Send", id="send", variant="primary")
+                yield Button("Cancel", id="cancel", variant="error")
+        with Horizontal(id="footer"):
+            yield Static("", id="footer-path", markup=False)
             yield Static("", id="status", markup=False)
 
     @property
@@ -50,14 +87,38 @@ class SessionPane(Vertical):
     def log(self) -> RichLog:
         return self.query_one("#log", RichLog)
 
+    def set_header(self, title: str, *, path: str = "", status: str | None = None) -> None:
+        self._header_title = title
+        self._header_has_status = status is not None
+        self._header_status = status or "idle"
+        self._refresh_header()
+        home = str(Path.home()).replace("\\", "/")
+        shown = path.replace("\\", "/")
+        if shown == home or shown.startswith(home + "/"):
+            shown = "~" + shown[len(home):]
+        self.query_one("#footer-path", Static).update(shown)
+
+    def _refresh_header(self) -> None:
+        header = Text(self._header_title, style="bold #ffffff")
+        if self._header_has_status:
+            header.append("  ")
+            header.append(
+                f"● {self._header_status}",
+                style=STATUS_COLORS.get(self._header_status, MUTED),
+            )
+        self.query_one("#session-header", Static).update(header)
+
     def set_session(self, project: Project, session: Session, path: str, status: str) -> None:
-        self.query_one("#session-header", Static).update(
-            f"{project.path}\n{session.name}  [{status}]"
-        )
-        self.query_one("#status", Static).update(status)
+        self.set_header(session.name, path=path, status=status)
+        self.set_status(status)
 
     def set_status(self, status: str) -> None:
-        self.query_one("#status", Static).update(status)
+        self._header_status = status
+        self.query_one("#status", Static).update(
+            Text(f"● {status}", style=STATUS_COLORS.get(status, MUTED))
+        )
+        if self._header_has_status:
+            self._refresh_header()
 
     def set_warning(self, message: str, show_confirm: bool = False) -> None:
         warning = self.query_one("#warning", Static)
@@ -80,16 +141,31 @@ class SessionPane(Vertical):
         self.log.clear()
 
     def append(self, kind: str, text: str) -> None:
-        style = "dim" if kind == "stderr" else "bold" if kind == "meta" else ""
-        content = Text(text, style=style)
+        if kind == "meta" and text.startswith("▶"):
+            if self.log.lines:
+                self.log.write("")
+            task = text[1:].strip()
+            content = Text.assemble(
+                ("▌ ", ACCENT),
+                (f" {task} ", f"bold #ffffff on {SURFACE}"),
+            )
+        elif kind == "meta" and text.startswith("■"):
+            result, _, detail = text[2:].partition(" ")
+            color = STATUS_COLORS.get(result, MUTED)
+            content = Text.assemble(("■ ", color), (result, color), (f" {detail}", MUTED))
+        elif kind in {"meta", "stderr"}:
+            content = Text(text, style=MUTED)
+        else:
+            content = Text(text, style="#d0d0d0")
         scroll_end = getattr(self.log, "is_vertical_scroll_end", True)
         self.log.write(content, scroll_end=scroll_end)
+        if kind == "meta" and text.startswith("▶"):
+            self.log.write("", scroll_end=scroll_end)
 
     def replay(self, events: Iterable[dict]) -> None:
         self.clear_log()
         events = list(events)
         if not events:
-            self.append("meta", "No runs yet. Enter a task and press Send.")
             return
         for event in events:
             event_type = event.get("type")

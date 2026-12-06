@@ -1,4 +1,6 @@
 Screen {
+    background: #080808;
+    color: #ffffff;
     layout: vertical;
 }
 
@@ -7,44 +9,115 @@ Screen {
 }
 
 #sidebar {
-    width: 34;
+    width: 36;
     min-width: 28;
-    border-right: solid $panel;
+    background: #080808;
+    border-right: solid #141419;
+    padding: 0 1;
 }
 
 #filter {
-    margin: 1 1 0 1;
+    height: 1;
+    margin-top: 1;
+    padding: 0 1;
+    border: none;
+    border-left: thick #8b5cf6;
+    background: #141419;
+    color: #ffffff;
+}
+
+#filter:focus {
+    border: none;
+    border-left: thick #8b5cf6;
+    background: #1a1a20;
+    background-tint: transparent;
+}
+
+#filter > .input--placeholder {
+    color: #606060;
+}
+
+#filter > .input--cursor {
+    background: #8b5cf6;
+    color: #080808;
 }
 
 #toolbar {
     height: auto;
-    margin: 1;
+    margin: 1 0;
 }
 
 .toolbar-row {
-    height: auto;
+    height: 1;
 }
 
-.toolbar-row Button {
-    width: 1fr;
-    min-width: 8;
+#toolbar Button {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0;
     margin-right: 1;
+    border: none;
+    background: transparent;
+    color: #808080;
+    text-style: none;
+}
+
+#toolbar Button:hover {
+    background: #141419;
+    color: #ffffff;
+}
+
+#toolbar Button:focus {
+    background: #2b2147;
+    color: #ffffff;
+}
+
+#toolbar Button:disabled {
+    background: transparent;
+    color: #444444;
 }
 
 #tree {
     height: 1fr;
-    padding: 0 1;
+    padding: 0;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+}
+
+#tree > .tree--guides,
+#tree:focus > .tree--guides {
+    color: #141419;
+}
+
+#tree > .tree--guides-selected {
+    color: #2b2147;
+}
+
+#tree > .tree--cursor,
+#tree:focus > .tree--cursor {
+    background: #1d1733;
+    color: #ffffff;
+    text-style: none;
+}
+
+#tree > .tree--highlight-line {
+    background: #141419;
 }
 
 #main {
     width: 1fr;
     padding: 1 2;
+    background: #080808;
 }
 
 .banner {
-    color: yellow;
     height: auto;
     margin-bottom: 1;
+    padding: 0 1;
+    border-left: thick #f5a742;
+    background: #1b1410;
+    color: #f5a742;
 }
 
 #pane {
@@ -57,57 +130,171 @@ Screen {
 }
 
 .warning {
-    color: yellow;
+    color: #f5a742;
     height: auto;
 }
 
 .warning-button {
     display: none;
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
     margin-bottom: 1;
+    border: none;
+    background: #2e1f1f;
+    color: #f5a742;
+}
+
+.warning-button:hover {
+    background: #3a2929;
 }
 
 #log {
     height: 1fr;
-    border: solid $panel;
+    padding: 0;
+    border: none;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+}
+
+#composer {
+    height: auto;
+    margin-top: 1;
+    padding: 0 1;
+    border-left: thick #8b5cf6;
+    background: #141419;
 }
 
 #task {
-    height: 5;
-    margin-top: 1;
+    height: 3;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+}
+
+#task:focus {
+    border: none;
+    background: transparent;
+}
+
+#task > .text-area--placeholder {
+    color: #606060;
+}
+
+#task > .text-area--cursor {
+    background: #8b5cf6;
+    color: #080808;
 }
 
 #composer-actions {
-    height: auto;
-    margin-top: 1;
+    height: 2;
     align: left middle;
 }
 
-#status {
+#send,
+#cancel {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 2;
+    border: none;
+    text-style: none;
+}
+
+#send {
+    background: #2b2147;
+    color: #ffffff;
+}
+
+#send:hover {
+    background: #3a2b61;
+}
+
+#send:disabled {
+    background: #141419;
+    color: #555555;
+}
+
+#cancel {
+    margin-left: 1;
+    background: transparent;
+    color: #ef6c6c;
+}
+
+#cancel:hover {
+    background: #2e1f1f;
+}
+
+#cancel:disabled {
+    background: transparent;
+    color: #606060;
+}
+
+#footer {
+    height: 1;
+    padding: 0 1;
+    background: transparent;
+}
+
+#footer-path {
     width: 1fr;
+    color: #606060;
+    content-align: left middle;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#status {
+    width: auto;
     content-align: right middle;
+    color: #808080;
+}
+
+ModalScreen {
+    align: center middle;
+    background: #000000 65%;
 }
 
 .dialog {
     width: 70;
     max-width: 90%;
+    max-height: 90%;
     height: auto;
     padding: 1 2;
-    border: thick $accent;
-    background: $surface;
+    border: round #2a2a30;
+    background: #141419;
 }
 
 .dialog-title {
+    color: #ffffff;
     text-style: bold;
     margin-bottom: 1;
 }
 
 .dialog-note {
-    color: $text-muted;
+    color: #808080;
     margin-bottom: 1;
 }
 
+.dialog Input,
+.dialog TextArea {
+    border: solid #303030;
+    background: #080808;
+}
+
+.dialog Input:focus,
+.dialog TextArea:focus {
+    border: solid #8b5cf6;
+}
+
+.dialog TextArea {
+    height: 8;
+}
+
 .error {
-    color: red;
+    color: #ef6c6c;
     height: auto;
 }
 
@@ -115,4 +302,44 @@ Screen {
     height: auto;
     margin-top: 1;
     align: right middle;
+}
+
+.actions Button {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 2;
+    margin-left: 1;
+    border: none;
+    background: transparent;
+    color: #b0b0b0;
+    text-style: none;
+}
+
+.actions Button:hover {
+    background: #202020;
+    color: #ffffff;
+}
+
+.actions Button.-primary {
+    background: #2b2147;
+    color: #ffffff;
+}
+
+.actions Button.-primary:hover {
+    background: #3a2b61;
+}
+
+.actions Button.-error {
+    background: transparent;
+    color: #ef6c6c;
+}
+
+.actions Button.-error:hover {
+    background: #2e1f1f;
+}
+
+.actions Button:focus {
+    background: #2b2147;
+    color: #ffffff;
 }
