@@ -46,15 +46,17 @@ SQLite 里是明文对话，可能包含工具读到的内容。把 `.omn/` 当�
 
 ## 可追溯记录
 
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；不加时不启动 signer，也不产生记录。
+默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
-tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"  # 导出并校验最近一次运行
 tracekit view --dev  # 查看所有运行
+
+# 需要手动重跑导出时：
+tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 ```
 
-`tracekit last` 默认把 `.tkb` 写到当前目录；`-o` 指定位置，`trust.json` 会写在它旁边。上面的写法把证据放进工作区的 `.omn/`（已被 git 忽略）。签名记录本身保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
+自动导出取最新一条 run；并行跑多个会话时用 `tracekit export --v2 --run <id>` 指定。签名记录本身保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
 
 ## AGENTS.md
 
