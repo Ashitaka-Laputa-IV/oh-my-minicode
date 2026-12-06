@@ -6,7 +6,7 @@ from pathlib import Path
 
 import tracekit
 
-from oh_my_minicode.agent import build_agent, build_checkpointer, build_model, run
+from oh_my_minicode.agent import _redact, build_agent, build_checkpointer, build_model, run
 
 KEY_ENV = "OPENCODE_GO_API_KEY"
 
@@ -119,5 +119,5 @@ def main(argv: list[str] | None = None) -> int:
             _export_trace(trace_handle, path)
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {_redact(str(exc), (api_key,))}", file=sys.stderr)
         return 1

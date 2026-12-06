@@ -26,6 +26,18 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 
 每次命令只跑一轮。过程（工具名、参数、结果摘要）写到 stderr，最终回答只写 stdout，所以可以直接把 stdout 交给别的命令。
 
+## TUI
+
+```bash
+uv run python -m script.tui
+```
+
+左栏按项目分组列出会话；工具栏有 `+ Project`、`+ Session`、`Args`、`Delete`，右侧有 `Send` 和 `Cancel`。v1 不加自定义快捷键，用按钮和 Textual 默认的 Tab/Enter 导航。
+
+界面字体由终端决定。要与效果图一致，可使用 opencode 的 OpenMono，或 Cascadia Mono / JetBrains Mono 这类等宽字体。
+
+TUI 数据放在 `~/.oh-my-minicode/tui/`：`state.json` 和每个会话一个 JSONL 日志。类 Unix 下目录 `0700`、文件 `0600`；一次只允许一个 TUI 实例。删除项目或会话只删 TUI 的元数据和日志，不会动 `<path>/.omn/` 里的后端历史。日志是明文，可能包含工具输出，按敏感文件处理；后端输出的脱敏由 `omn` 负责。
+
 ## 退出码
 
 - `0`：正常结束，stdout 有最终回答。
