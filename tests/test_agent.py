@@ -245,8 +245,8 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
                 "execute",
                 {
                     "command": (
-                        "python -c \"import os; print(os.getcwd()); "
-                        "print(os.environ.get('OMN_TEST_SENTINEL'))\""
+                        "python -c \"print(__import__('os').getcwd(), "
+                        "__import__('os').environ.get('OMN_TEST_SENTINEL'))\""
                     )
                 },
                 "c1",
@@ -264,7 +264,7 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
     fake = FakeModel(
         responses=[
-            _tool_call("execute", {"command": "python -c \"import sys; sys.exit(3)\""}, "c1"),
+            _tool_call("execute", {"command": "python -c \"raise SystemExit(3)\""}, "c1"),
             _final(),
         ]
     )

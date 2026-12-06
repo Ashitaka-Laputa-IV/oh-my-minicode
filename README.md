@@ -64,11 +64,11 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware`：命令名必须在固定的允许列表里，`seatbelt-guard` 负责解析管道、compound command、删除目标、秘密路径和丢弃修改；不在允许列表的命令一律拒绝。`rm -rf build` 这类工作区相对子目录放行；绝对工作区删除会被保守拒绝。Windows 的 `del`、`Remove-Item`、`type` 和 PowerShell 内置命令不在允许列表，请用文件工具的 `delete`/`read_file`。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
+`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
 
 文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
-这不是沙箱：允许列表里的 `python`、`uv`、`node` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串和 AST 检查。命令文本里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时也会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`env`/`command`/`nohup`/`time` 这类简单包装由 seatbelt 解析，带选项的包装直接拒绝；`git push` 的 main/强推另有检查。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：允许列表里的 `python`、`uv`、`node`、`git`、`make` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串检查。命令里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`git push` 只允许显式非 main 分支，裸 push、强推和丢弃修改另有检查。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 

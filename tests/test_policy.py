@@ -170,6 +170,11 @@ from oh_my_minicode.policy import check_command
         "set FOO=bar",
         "printenv PATH",
         "printenv PATH HOME",
+        "rm -rf build",
+        "rm -rf dist",
+        "rm file.txt",
+        "env FOO=bar python -c \"print('ok')\"",
+        "echo $HOME",
     ],
 )
 def test_denied(command: str, tmp_path: Path):
@@ -179,9 +184,6 @@ def test_denied(command: str, tmp_path: Path):
 @pytest.mark.parametrize(
     "command",
     [
-        "rm -rf build",
-        "rm -rf dist",
-        "rm file.txt",
         "git push origin feat/x",
         "git push --force-with-lease origin feat/x",
         "git push origin feature/main",
@@ -203,8 +205,6 @@ def test_denied(command: str, tmp_path: Path):
         "cat .env.example",
         "cat README.env",
         "cat README.md",
-        "env FOO=bar python -c \"print('ok')\"",
-        "echo $HOME",
         "ruff format .",
         "echo \"rm -rf /\"",
         "pytest -k shutdown",
@@ -215,25 +215,14 @@ def test_allowed(command: str, tmp_path: Path):
     assert check_command(command, tmp_path) is None
 
 
-def test_delete_targets_are_resolved_against_workspace(tmp_path: Path):
-    build = tmp_path / "build"
-    build.mkdir()
-    outside = tmp_path.parent / "outside"
-    outside.mkdir(exist_ok=True)
-
-    assert check_command(f"rm -rf {tmp_path}", tmp_path) is not None
-    assert check_command("rm -rf build", tmp_path) is None
-    assert check_command(f"rm -rf {tmp_path.parent}", tmp_path) is not None
-    assert check_command("rm -rf ..", tmp_path) is not None
+def test_rm_is_not_allowlisted(tmp_path: Path):
+    assert check_command("rm -rf build", tmp_path) is not None
+    assert check_command("rm -rf /", tmp_path) is not None
     assert check_command("rm -rf .git", tmp_path) is not None
-    assert check_command("cd build && rm -rf .", tmp_path) is not None
-    assert check_command(f"cd {outside} && rm -rf child", tmp_path) is not None
-    assert check_command("cd .git && rm -rf objects", tmp_path) is not None
-    assert check_command("cd $UNKNOWN && rm -rf .", tmp_path) is not None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
-def test_cd_changes_push_branch_context(tmp_path: Path):
+def test_cd_and_bare_push_are_denied(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
@@ -243,12 +232,13 @@ def test_cd_changes_push_branch_context(tmp_path: Path):
 
     subprocess.run(["git", "checkout", "-q", "-b", "feat/x"], cwd=repo, check=True)
 
-    assert check_command(f"cd {repo.as_posix()} && git push", tmp_path) is None
-    assert check_command("git push -o ci.skip origin", repo) is None
+    assert check_command(f"cd {repo.as_posix()} && git push", tmp_path) is not None
+    assert check_command("git push -o ci.skip origin", repo) is not None
+    assert check_command("git push origin feat/x", repo) is None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
-def test_bare_push_uses_current_branch(tmp_path: Path):
+def test_bare_push_is_denied_on_any_branch(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
@@ -260,14 +250,14 @@ def test_bare_push_uses_current_branch(tmp_path: Path):
 
     subprocess.run(["git", "checkout", "-q", "-b", "feat/x"], cwd=repo, check=True)
 
-    assert check_command("git push", repo) is None
-    assert check_command("git push origin", repo) is None
-    assert check_command("git push origin HEAD", repo) is None
-    assert check_command("git push --force-with-lease", repo) is None
+    assert check_command("git push", repo) is not None
+    assert check_command("git push origin", repo) is not None
+    assert check_command("git push origin HEAD", repo) is not None
+    assert check_command("git push --force-with-lease", repo) is not None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
-def test_git_dash_c_push_uses_selected_repo(tmp_path: Path):
+def test_git_dash_c_push_requires_explicit_branch(tmp_path: Path):
     main_repo = tmp_path / "main-repo"
     feat_repo = tmp_path / "feat-repo"
     main_repo.mkdir()
@@ -276,7 +266,10 @@ def test_git_dash_c_push_uses_selected_repo(tmp_path: Path):
     subprocess.run(["git", "init", "-q", "-b", "feat/x"], cwd=feat_repo, check=True)
 
     assert check_command(f"git -C {main_repo.as_posix()} push", tmp_path) is not None
-    assert check_command(f"git -C {feat_repo.as_posix()} push", tmp_path) is None
+    assert check_command(f"git -C {feat_repo.as_posix()} push", tmp_path) is not None
+    assert check_command(
+        f"git -C {feat_repo.as_posix()} push origin feat/x", tmp_path
+    ) is None
 
 
 def test_check_command_is_total(tmp_path: Path):
@@ -290,7 +283,7 @@ def test_internal_matcher_error_fails_closed(tmp_path: Path, monkeypatch: pytest
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("oh_my_minicode.policy.analyze", broken)
+    monkeypatch.setattr("oh_my_minicode.policy._allowed", broken)
 
     assert check_command("echo ok", tmp_path) is not None
 
