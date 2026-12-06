@@ -252,6 +252,7 @@ class OmnTuiApp(App):
             if node is not None:
                 tree.move_cursor(node)
             self._syncing_tree = False
+            self._update_pane_state()
             self._update_toolbar()
             return
         target = self._selected()
