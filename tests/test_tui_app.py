@@ -496,11 +496,13 @@ async def test_corrupt_state_starts_fresh(tmp_path: Path, monkeypatch: pytest.Mo
 
 class GatedFactory:
     def __init__(self, count: int) -> None:
-        self.gates = [asyncio.Event() for _ in range(count)]
+        self.count = count
+        self.gates: list[asyncio.Event] = []
         self.runners: list[FakeRunner] = []
 
     def __call__(self) -> FakeRunner:
-        gate = self.gates[len(self.runners)]
+        gate = asyncio.Event()
+        self.gates.append(gate)
         runner = FakeRunner(
             [RunEvent("started"), RunEvent("wait"), RunEvent("exit", exit_code=0)],
             gate,
