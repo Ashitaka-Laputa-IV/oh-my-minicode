@@ -9,7 +9,7 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Header, Input, Static, Tree
+from textual.widgets import Button, Header, Input, Static, TextArea, Tree
 from textual.worker import Worker
 
 from .models import (
@@ -80,8 +80,12 @@ class OmnTuiApp(App):
         self._drafts: dict[str, str] = {}
         self._stale: set[str] = set()
         self._active_runs: set[str] = set()
+        self._run_stdout: set[str] = set()
+        self._run_tasks: dict[str, str] = {}
         self._run_workers: dict[str, Worker] = {}
         self._quitting = False
+        self._project_context = False
+        self._save_error: str | None = None
         self._syncing_tree = False
         self._highlight_timer = None
         self._filter_timer = None
@@ -131,10 +135,20 @@ class OmnTuiApp(App):
         for project in self.state.projects:
             for session in project.sessions:
                 key = self._key(project.id, session.id)
-                self.store.reconcile_session(project, session)
-                self._status[key] = self.store.last_status(project, session) or "idle"
-                if self._status[key] == "interrupted":
+                try:
+                    unterminated = self.store.reconcile_session(project, session)
+                    self._status[key] = self.store.last_status(project, session) or "idle"
+                except OSError as exc:
+                    self.notify(f"Could not read transcript: {exc}", severity="error")
+                    unterminated = 0
+                    self._status[key] = "idle"
+                if unterminated or self._status[key] == "kill_unconfirmed":
                     self._stale.add(key)
+        last_project = find_project(self.state, self.state.last_project_id)
+        if last_project is not None:
+            self.selected_project_id = last_project.id
+            if find_session(last_project, self.state.last_session_id) is not None:
+                self.selected_session_id = self.state.last_session_id
         self._rebuild_tree()
         self._check_key()
         if self.validate_paths:
@@ -191,6 +205,7 @@ class OmnTuiApp(App):
             "rejected": "red",
             "cannot_start": "red",
             "interrupted": "dark_orange",
+            "kill_unconfirmed": "red",
             "canceled": "grey50",
             "idle": "grey50",
         }
@@ -229,18 +244,27 @@ class OmnTuiApp(App):
                     data=SessionRef(project.id, session.id),
                 )
                 self._session_nodes[self._key(project.id, session.id)] = leaf
+        if query and not self._session_nodes:
+            tree.root.add_leaf(Text("No matches", style="dim"))
         tree.root.expand()
+        if self._project_context and self.selected_project_id:
+            node = self._project_nodes.get(self.selected_project_id)
+            if node is not None:
+                tree.move_cursor(node)
+            self._syncing_tree = False
+            self._update_toolbar()
+            return
         target = self._selected()
         if target is not None:
             project, session = target
             node = self._session_nodes.get(self._key(project.id, session.id))
             if node is not None:
-                tree.select_node(node)
+                tree.move_cursor(node)
             self._display_session(project, session)
         elif self.selected_project_id and find_project(self.state, self.selected_project_id):
             node = self._project_nodes.get(self.selected_project_id)
             if node is not None:
-                tree.select_node(node)
+                tree.move_cursor(node)
             pane = self.query_one(SessionPane)
             project = find_project(self.state, self.selected_project_id)
             if project is not None:
@@ -255,7 +279,7 @@ class OmnTuiApp(App):
                 project, session = first
                 node = self._session_nodes.get(self._key(project.id, session.id))
                 if node is not None:
-                    tree.select_node(node)
+                    tree.move_cursor(node)
                 self._display_session(project, session)
             else:
                 self._clear_pane()
@@ -270,6 +294,7 @@ class OmnTuiApp(App):
 
     def _clear_pane(self) -> None:
         pane = self.query_one(SessionPane)
+        self._project_context = False
         self.selected_project_id = None
         self.selected_session_id = None
         message = (
@@ -285,6 +310,8 @@ class OmnTuiApp(App):
 
     def _display_session(self, project: Project, session: Session) -> None:
         pane = self.query_one(SessionPane)
+        self.selected_project_id = project.id
+        self.selected_session_id = session.id
         key = self._key(project.id, session.id)
         status = self._status.get(key, "idle")
         pane.set_session(project, session, project.path, status)
@@ -298,6 +325,7 @@ class OmnTuiApp(App):
             old = self._key(self.selected_project_id, self.selected_session_id)
             if old != self._key(project.id, session.id):
                 self._drafts[old] = self.query_one(SessionPane).get_draft()
+        self._project_context = False
         self.selected_project_id = project.id
         self.selected_session_id = session.id
         self.state.last_project_id = project.id
@@ -309,7 +337,7 @@ class OmnTuiApp(App):
     def _update_pane_state(self) -> None:
         selected = self._selected()
         pane = self.query_one(SessionPane)
-        if selected is None:
+        if selected is None or self._project_context:
             pane.set_controls(send=False, cancel=False, confirm=False)
             return
         project, session = selected
@@ -319,6 +347,7 @@ class OmnTuiApp(App):
         stale = key in self._stale
         missing = project.id in self._missing
         key_present = bool(os.environ.get("OPENCODE_GO_API_KEY"))
+        task_valid = bool(pane.task.text.strip())
         warnings: list[str] = []
         if stale:
             warnings.append("Previous run may still be running. Confirm it stopped before running.")
@@ -332,19 +361,23 @@ class OmnTuiApp(App):
         pane.set_status(status)
         pane.set_warning(warning, show_confirm=stale)
         pane.set_controls(
-            send=not running and not stale and not missing and key_present,
+            send=not running and not stale and not missing and key_present and task_valid,
             cancel=running,
             confirm=stale,
         )
 
     def _check_key(self) -> None:
+        self._refresh_banner()
+
+    def _refresh_banner(self) -> None:
         banner = self.query_one("#banner", Static)
-        if os.environ.get("OPENCODE_GO_API_KEY"):
-            banner.display = False
-            banner.update("")
-        else:
-            banner.display = True
-            banner.update("OPENCODE_GO_API_KEY is not set. Runs are disabled until it is set.")
+        messages: list[str] = []
+        if self._save_error:
+            messages.append(self._save_error)
+        if not os.environ.get("OPENCODE_GO_API_KEY"):
+            messages.append("OPENCODE_GO_API_KEY is not set. Runs are disabled until it is set.")
+        banner.display = bool(messages)
+        banner.update(" ".join(messages))
 
     def _update_toolbar(self) -> None:
         has_project = find_project(self.state, self.selected_project_id) is not None
@@ -384,11 +417,14 @@ class OmnTuiApp(App):
     def _save_state(self) -> None:
         try:
             self.store.save(self.state)
+            self._save_error = None
         except OSError as exc:
-            self.notify(f"Could not save state: {exc}", severity="error")
+            self._save_error = f"Could not save state: {exc}"
+            self.notify(self._save_error, severity="error")
+        self._refresh_banner()
 
     def _start_run(self) -> None:
-        selected = self._selected()
+        selected = None if self._project_context else self._selected()
         if selected is None:
             self.notify("Select a session first.")
             return
@@ -401,7 +437,10 @@ class OmnTuiApp(App):
         if key in self._stale:
             self.notify("Confirm the previous run stopped first.")
             return
-        if project.id in self._missing:
+        if not Path(project.path).is_dir():
+            self._missing.add(project.id)
+            self._refresh_labels()
+            self._update_pane_state()
             self.notify("Project path is missing.")
             return
         if not os.environ.get("OPENCODE_GO_API_KEY"):
@@ -434,6 +473,8 @@ class OmnTuiApp(App):
             return
         pane.task.text = ""
         self._drafts[key] = ""
+        self._run_stdout.discard(run_id)
+        self._run_tasks[run_id] = task
         self._active_runs.add(key)
         self._set_status(project, session, "starting")
         pane.append("meta", f"▶ {task}")
@@ -462,11 +503,9 @@ class OmnTuiApp(App):
                 elif event.kind in {"stdout", "stderr"}:
                     self._append_line(project, session, run_id, event.kind, event.text)
                 elif event.kind == "cannot_start":
-                    self._finish_run(project, session, run_id, "cannot_start", None, event.text)
                     finished = True
+                    self._finish_run(project, session, run_id, "cannot_start", None, event.text)
                     return
-                elif event.kind == "kill_unconfirmed":
-                    self.notify(event.text or "Could not confirm the process stopped.", severity="warning")
                 elif event.kind == "exit":
                     code = event.exit_code
                     if code == 0:
@@ -475,23 +514,27 @@ class OmnTuiApp(App):
                         status = "rejected"
                     else:
                         status = "failed"
-                    self._finish_run(project, session, run_id, status, code, "")
                     finished = True
+                    self._finish_run(project, session, run_id, status, code, "")
                     return
         except asyncio.CancelledError:
-            confirmed = await runner.cancel()
+            if finished:
+                raise
+            confirmed = await asyncio.shield(runner.cancel())
             status = "interrupted" if self._quitting else "canceled"
-            self._finish_run(project, session, run_id, status, None, "")
             if not confirmed:
+                status = "kill_unconfirmed"
                 self._stale.add(key)
                 self.notify("Could not confirm the process stopped.", severity="warning")
             finished = True
+            self._finish_run(project, session, run_id, status, None, "")
             raise
         except Exception as exc:  # noqa: BLE001 - UI boundary reports run failure
-            self._finish_run(project, session, run_id, "failed", None, str(exc))
             finished = True
+            self._finish_run(project, session, run_id, "failed", None, str(exc))
         finally:
             if not finished:
+                finished = True
                 self._finish_run(project, session, run_id, "failed", None, "run ended without a status")
             self._active_runs.discard(key)
             self._run_workers.pop(key, None)
@@ -515,6 +558,8 @@ class OmnTuiApp(App):
             )
         except OSError as exc:
             self.notify(f"Could not write transcript: {exc}", severity="error")
+        if kind == "stdout":
+            self._run_stdout.add(run_id)
         if self._selected() == (project, session):
             self.query_one(SessionPane).append(kind, text)
 
@@ -527,6 +572,8 @@ class OmnTuiApp(App):
         exit_code: int | None,
         text: str,
     ) -> None:
+        if status == "succeeded" and run_id not in self._run_stdout and not text:
+            text = "completed without output"
         try:
             self.store.append_event(
                 project,
@@ -541,6 +588,12 @@ class OmnTuiApp(App):
             )
         except OSError as exc:
             self.notify(f"Could not write transcript: {exc}", severity="error")
+        task = self._run_tasks.pop(run_id, "")
+        if status == "cannot_start" and task:
+            key = self._key(project.id, session.id)
+            self._drafts[key] = task
+            if self._selected() == (project, session):
+                self.query_one(SessionPane).task.text = task
         self._set_status(project, session, status)
         if self._selected() == (project, session):
             pane = self.query_one(SessionPane)
@@ -548,6 +601,7 @@ class OmnTuiApp(App):
             pane.append("meta", f"■ {status}{suffix}")
             if text:
                 pane.append("stderr", text)
+        self._run_stdout.discard(run_id)
 
     def _cancel_run(self) -> None:
         selected = self._selected()
@@ -556,6 +610,15 @@ class OmnTuiApp(App):
         project, session = selected
         key = self._key(project.id, session.id)
         if key not in self._active_runs:
+            return
+        if self._status.get(key) in {
+            "succeeded",
+            "failed",
+            "rejected",
+            "cannot_start",
+            "canceling",
+            "kill_unconfirmed",
+        }:
             return
         self._set_status(project, session, "canceling")
         worker = self._run_workers.get(key)
@@ -583,26 +646,32 @@ class OmnTuiApp(App):
         self._quitting = True
         self.run_worker(self._shutdown(), exclusive=False, exit_on_error=False)
 
-    async def _shutdown(self) -> None:
-        workers = list(self._run_workers.values())
-        for worker in workers:
-            worker.cancel()
+    async def _stop_workers(self) -> None:
+        workers = list(self._run_workers.items())
+        for key, worker in workers:
+            if self._status.get(key) != "canceling":
+                worker.cancel()
         if workers:
-            await asyncio.gather(*(worker.wait() for worker in workers), return_exceptions=True)
+            await asyncio.gather(
+                *(worker.wait() for _, worker in workers),
+                return_exceptions=True,
+            )
+
+    async def _shutdown(self) -> None:
+        await self._stop_workers()
         self.exit()
 
     async def on_unmount(self) -> None:
-        workers = list(self._run_workers.values())
-        for worker in workers:
-            worker.cancel()
-        if workers:
-            await asyncio.gather(*(worker.wait() for worker in workers), return_exceptions=True)
+        self._quitting = True
+        await self._stop_workers()
 
     def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
         if self._syncing_tree:
             return
         project, session = self._ref_target(event.node.data)
         if project is None or session is None:
+            if self._highlight_timer is not None:
+                self._highlight_timer.stop()
             return
         if self._highlight_timer is not None:
             self._highlight_timer.stop()
@@ -622,7 +691,7 @@ class OmnTuiApp(App):
                     old = self._key(self.selected_project_id or "", self.selected_session_id)
                     self._drafts[old] = self.query_one(SessionPane).get_draft()
                 self.selected_project_id = project.id
-                self.selected_session_id = None
+                self._project_context = True
                 self._save_state()
                 self._rebuild_tree()
             return
@@ -655,6 +724,10 @@ class OmnTuiApp(App):
         if project is None:
             return None, None
         return project, find_session(project, data.session_id)
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        if event.text_area.id == "task":
+            self._update_pane_state()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id != "filter":
@@ -693,11 +766,13 @@ class OmnTuiApp(App):
         self.state.projects.append(project)
         self._labels = project_labels(self.state.projects)
         self._status[self._key(project.id, session.id)] = "idle"
-        self._save_state()
-        self._rebuild_tree()
+        self._project_context = False
         self.selected_project_id = project.id
         self.selected_session_id = session.id
-        self._display_session(project, session)
+        self.state.last_project_id = project.id
+        self.state.last_session_id = session.id
+        self._save_state()
+        self._rebuild_tree()
 
     def _session_added(self, project: Project, name: str | None) -> None:
         if name is None:
@@ -705,14 +780,16 @@ class OmnTuiApp(App):
         session = Session(id=new_id(), name=name)
         project.sessions.append(session)
         self._status[self._key(project.id, session.id)] = "idle"
-        self._save_state()
-        self._rebuild_tree()
+        self._project_context = False
         self.selected_project_id = project.id
         self.selected_session_id = session.id
-        self._display_session(project, session)
+        self.state.last_project_id = project.id
+        self.state.last_session_id = session.id
+        self._save_state()
+        self._rebuild_tree()
 
     def _edit_extras(self) -> None:
-        selected = self._selected()
+        selected = None if self._project_context else self._selected()
         if selected is not None:
             project, session = selected
             self.push_screen(
@@ -745,7 +822,7 @@ class OmnTuiApp(App):
         self._save_state()
 
     def _delete_selected(self) -> None:
-        selected = self._selected()
+        selected = None if self._project_context else self._selected()
         if selected is not None:
             project, session = selected
             key = self._key(project.id, session.id)
@@ -783,6 +860,7 @@ class OmnTuiApp(App):
         self._status.pop(key, None)
         self._drafts.pop(key, None)
         self._stale.discard(key)
+        self._project_context = False
         if self.selected_session_id == session.id:
             self.selected_session_id = project.sessions[0].id if project.sessions else None
         self.state.last_project_id = self.selected_project_id
@@ -800,6 +878,7 @@ class OmnTuiApp(App):
             self._status.pop(key, None)
             self._drafts.pop(key, None)
             self._stale.discard(key)
+        self._project_context = False
         self.selected_project_id = None
         self.selected_session_id = None
         self.state.last_project_id = None

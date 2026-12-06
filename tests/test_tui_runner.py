@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -49,6 +50,22 @@ def test_build_argv_rejects_reserved(tmp_path: Path) -> None:
 
 async def collect(runner: SubprocessRunner, req: RunRequest) -> list[RunEvent]:
     return [event async for event in runner.run(req)]
+
+
+async def test_subprocess_strips_osc_escape(tmp_path: Path) -> None:
+    runner = SubprocessRunner(
+        tmp_path,
+        lambda req: [
+            sys.executable,
+            "-u",
+            "-c",
+            "print('\\x1b]8;;http://example.test\\x07click\\x1b]8;;\\x07', flush=True)",
+        ],
+    )
+    events = await collect(runner, request(tmp_path))
+    text = " ".join(event.text for event in events if event.kind == "stdout")
+    assert "click" in text
+    assert "\x1b" not in text
 
 
 async def test_subprocess_streams_both_channels(tmp_path: Path) -> None:
@@ -122,6 +139,46 @@ async def test_long_line_is_split(tmp_path: Path) -> None:
     assert len(lines) == 2
     assert all(len(line) <= 4000 for line in lines)
     assert "".join(lines) == "x" * 5000
+
+
+async def test_cancel_kills_process_group(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("POSIX process-group test")
+    pid_file = tmp_path / "grandchild.pid"
+    code = (
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid))\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    runner = SubprocessRunner(
+        tmp_path,
+        lambda req: [sys.executable, "-u", "-c", code],
+    )
+    events: list[RunEvent] = []
+
+    async def consume() -> None:
+        async for event in runner.run(request(tmp_path)):
+            events.append(event)
+
+    task = asyncio.create_task(consume())
+    for _ in range(100):
+        if pid_file.exists() and any(event.kind == "started" for event in events):
+            break
+        await asyncio.sleep(0.02)
+    assert pid_file.exists()
+    grandchild = int(pid_file.read_text(encoding="utf-8"))
+    assert await runner.cancel() is True
+    await asyncio.wait_for(task, timeout=10)
+    for _ in range(100):
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.02)
+    else:
+        pytest.fail("grandchild survived process-group cancel")
 
 
 async def test_two_runs_do_not_mix(tmp_path: Path) -> None:

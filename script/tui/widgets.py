@@ -87,6 +87,10 @@ class SessionPane(Vertical):
 
     def replay(self, events: Iterable[dict]) -> None:
         self.clear_log()
+        events = list(events)
+        if not events:
+            self.append("meta", "No runs yet. Enter a task and press Send.")
+            return
         for event in events:
             event_type = event.get("type")
             if event_type == "start":

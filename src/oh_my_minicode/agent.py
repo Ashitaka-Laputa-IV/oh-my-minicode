@@ -223,4 +223,4 @@ def run(
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")
-    return final
+    return _redact(final, redactions)

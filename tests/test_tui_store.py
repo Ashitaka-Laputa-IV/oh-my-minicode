@@ -76,6 +76,33 @@ def test_unknown_version_refuses(tmp_path: Path) -> None:
     assert store.state_path.exists()
 
 
+def test_wrong_shaped_state_is_corrupt(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "state")
+    store.ensure_root()
+    for payload in ("[]", "null", '{"projects": "x"}', '{"projects": [{"id": "../x"}]}'):
+        store.state_path.write_text(payload, encoding="utf-8")
+        with pytest.raises(StateCorruptError):
+            store.load()
+
+
+def test_truncated_log_line_does_not_swallow_exit(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "state")
+    project = Project(id="p1", path=str(tmp_path / "alpha"))
+    session = Session(id="s1", name="default")
+    project.sessions.append(session)
+    store.append_event(project, session, {"run_id": "r1", "type": "start", "task": "x"})
+    path = store.transcript_path(project, session)
+    with path.open("ab") as handle:
+        handle.write(b'{"run_id": "r1", "type": "stdout"')
+    store.append_event(
+        project,
+        session,
+        {"run_id": "r1", "type": "exit", "status": "interrupted", "exit_code": None},
+    )
+    assert store.reconcile_session(project, session) == 0
+    assert store.last_status(project, session) == "interrupted"
+
+
 def test_project_and_session_validation(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         validate_session_name("")
@@ -149,6 +176,12 @@ def test_posix_permissions(tmp_path: Path) -> None:
     store.append_event(project, session, {"run_id": "r1", "type": "start", "task": "x"})
     store.save(TuiState(projects=[project]))
     assert (store.root.stat().st_mode & 0o777) == 0o700
+    assert (store.state_path.stat().st_mode & 0o777) == 0o600
+    assert (store.transcript_path(project, session).stat().st_mode & 0o777) == 0o600
+    store.state_path.chmod(0o644)
+    store.transcript_path(project, session).chmod(0o644)
+    store.load()
+    store.read_tail(project, session)
     assert (store.state_path.stat().st_mode & 0o777) == 0o600
     assert (store.transcript_path(project, session).stat().st_mode & 0o777) == 0o600
 

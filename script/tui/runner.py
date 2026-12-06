@@ -4,6 +4,7 @@ import asyncio
 import codecs
 import os
 import re
+import signal
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Protocol
 
 from .models import ValidationError, validate_extra_args
 
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-_])")
 MAX_LINE = 4000
 
 
@@ -67,6 +68,7 @@ class SubprocessRunner:
         self.repo_root = Path(repo_root)
         self.argv_builder = argv_builder
         self._process: asyncio.subprocess.Process | None = None
+        self._cleanup_result: bool | None = None
         self._terminate_lock = asyncio.Lock()
 
     async def run(self, request: RunRequest) -> AsyncIterator[RunEvent]:
@@ -149,15 +151,19 @@ class SubprocessRunner:
                 task.cancel()
             await asyncio.gather(watcher, *tasks, return_exceptions=True)
             if process.returncode is None:
-                await self._terminate(process)
+                self._cleanup_result = await self._terminate(process)
+            else:
+                self._cleanup_result = True
             if self._process is process:
                 self._process = None
 
     async def cancel(self) -> bool:
         process = self._process
         if process is None:
-            return True
-        return await self._terminate(process)
+            return True if self._cleanup_result is None else self._cleanup_result
+        result = await self._terminate(process)
+        self._cleanup_result = result
+        return result
 
     async def _terminate(self, process: asyncio.subprocess.Process) -> bool:
         async with self._terminate_lock:
@@ -174,7 +180,11 @@ class SubprocessRunner:
                         stdout=asyncio.subprocess.DEVNULL,
                         stderr=asyncio.subprocess.DEVNULL,
                     )
-                    returncode = await killer.wait()
+                    returncode = await asyncio.wait_for(killer.wait(), timeout=5)
+                except TimeoutError:
+                    killer.kill()
+                    await killer.wait()
+                    returncode = -1
                 except OSError:
                     returncode = -1
                 if returncode != 0:
@@ -183,10 +193,31 @@ class SubprocessRunner:
                         await process.wait()
                     return False
             else:
-                process.terminate()
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    process.terminate()
             try:
                 await asyncio.wait_for(process.wait(), timeout=5)
             except TimeoutError:
-                process.kill()
+                if os.name == "nt":
+                    process.kill()
+                else:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        process.kill()
                 await process.wait()
-            return process.returncode is not None
+            if os.name == "nt":
+                return process.returncode is not None
+            for _ in range(50):
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    return True
+                await asyncio.sleep(0.02)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return True
+            return False

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from collections import deque
@@ -9,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .models import Project, Session, TuiState
+
+SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class StateError(Exception):
@@ -106,37 +109,77 @@ class StateStore:
     def load(self) -> TuiState:
         if not self.state_path.exists():
             return TuiState()
+        _chmod(self.state_path, 0o600)
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise StateCorruptError(str(exc)) from exc
+        if not isinstance(data, dict):
+            raise StateCorruptError("state root must be an object")
         version = data.get("version", 1)
         if version != 1:
             raise StateVersionError(f"Unsupported state version: {version}")
+        project_items = data.get("projects", [])
+        if not isinstance(project_items, list):
+            raise StateCorruptError("state projects must be a list")
         projects: list[Project] = []
-        for item in data.get("projects", []):
-            sessions = [
-                Session(
-                    id=session.get("id", ""),
-                    name=session.get("name", ""),
-                    extra_args=list(session.get("extra_args", [])),
-                )
-                for session in item.get("sessions", [])
-            ]
+        for item in project_items:
+            if not isinstance(item, dict):
+                raise StateCorruptError("state project entry must be an object")
+            project_id = item.get("id")
+            project_path = item.get("path")
+            if not isinstance(project_id, str) or not SAFE_ID.fullmatch(project_id):
+                raise StateCorruptError("state project id is invalid")
+            if (
+                not isinstance(project_path, str)
+                or not project_path
+                or not Path(project_path).is_absolute()
+            ):
+                raise StateCorruptError("state project path is invalid")
+            project_extra = item.get("extra_args", [])
+            if not isinstance(project_extra, list) or not all(
+                isinstance(value, str) for value in project_extra
+            ):
+                raise StateCorruptError("state project extra_args is invalid")
+            session_items = item.get("sessions", [])
+            if not isinstance(session_items, list):
+                raise StateCorruptError("state sessions must be a list")
+            sessions: list[Session] = []
+            for session in session_items:
+                if not isinstance(session, dict):
+                    raise StateCorruptError("state session entry must be an object")
+                session_id = session.get("id")
+                session_name = session.get("name")
+                session_extra = session.get("extra_args", [])
+                if not isinstance(session_id, str) or not SAFE_ID.fullmatch(session_id):
+                    raise StateCorruptError("state session id is invalid")
+                if not isinstance(session_name, str) or not session_name:
+                    raise StateCorruptError("state session name is invalid")
+                if not isinstance(session_extra, list) or not all(
+                    isinstance(value, str) for value in session_extra
+                ):
+                    raise StateCorruptError("state session extra_args is invalid")
+                sessions.append(Session(id=session_id, name=session_name, extra_args=session_extra))
             projects.append(
                 Project(
-                    id=item.get("id", ""),
-                    path=item.get("path", ""),
+                    id=project_id,
+                    path=project_path,
                     sessions=sessions,
-                    extra_args=list(item.get("extra_args", [])),
+                    extra_args=project_extra,
                     collapsed=bool(item.get("collapsed", False)),
                 )
             )
+        last_project_id = data.get("last_project_id")
+        last_session_id = data.get("last_session_id")
+        if last_project_id is not None and not isinstance(last_project_id, str):
+            raise StateCorruptError("state last_project_id is invalid")
+        if last_session_id is not None and not isinstance(last_session_id, str):
+            raise StateCorruptError("state last_session_id is invalid")
         return TuiState(
             version=1,
             projects=projects,
-            last_project_id=data.get("last_project_id"),
-            last_session_id=data.get("last_session_id"),
+            last_project_id=last_project_id,
+            last_session_id=last_session_id,
         )
 
     def save(self, state: TuiState) -> None:
@@ -205,6 +248,12 @@ class StateStore:
     def append_event(self, project: Project, session: Session, event: dict) -> None:
         self._ensure_log_dir(project)
         path = self.transcript_path(project, session)
+        if path.exists() and path.stat().st_size:
+            with path.open("rb") as reader:
+                reader.seek(-1, 2)
+                if reader.read(1) != b"\n":
+                    with path.open("ab") as writer:
+                        writer.write(b"\n")
         record = {"ts": _now(), **event}
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -215,6 +264,7 @@ class StateStore:
         path = self.transcript_path(project, session)
         if not path.exists():
             return []
+        _chmod(path, 0o600)
         lines: deque[dict] = deque(maxlen=limit)
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
@@ -230,6 +280,7 @@ class StateStore:
         path = self.transcript_path(project, session)
         if not path.exists():
             return 0
+        _chmod(path, 0o600)
         active: dict[str, dict] = {}
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:

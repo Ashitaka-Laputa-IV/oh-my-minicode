@@ -457,6 +457,17 @@ def test_progress_redacts_secrets(tmp_path: Path):
     assert "[redacted]" in err.getvalue()
 
 
+def test_final_answer_redacts_secrets():
+    secret = "super-secret-value"
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [AIMessage(content=f"done {secret}")]}}
+
+    final = run(FakeAgent(), "secret", {"configurable": {"thread_id": "s"}}, io.StringIO(), redactions=(secret,))
+    assert final == "done [redacted]"
+
+
 def test_broken_progress_stream_does_not_abort():
     class BrokenStream:
         def write(self, value: str) -> None:

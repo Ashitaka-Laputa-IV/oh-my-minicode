@@ -182,6 +182,55 @@ async def test_drafts_are_per_session(tmp_path: Path, monkeypatch: pytest.Monkey
         assert pane.task.text == "first draft"
 
 
+async def test_filter_no_matches_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        filter_input = app.query_one("#filter", Input)
+        filter_input.focus()
+        await pilot.press(*"zzz")
+        await pilot.pause(0.3)
+        assert app._session_nodes == {}
+        tree = app.query_one("#tree", Tree)
+        assert any("No matches" in str(child.label) for child in tree.root.children)
+
+
+async def test_project_selection_does_not_rebuild_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        calls = 0
+        original = app._rebuild_tree
+
+        def counted():
+            nonlocal calls
+            calls += 1
+            original()
+
+        monkeypatch.setattr(app, "_rebuild_tree", counted)
+        tree = app.query_one("#tree", Tree)
+        tree.select_node(tree.root.children[0])
+        await pilot.pause(0.4)
+        assert calls <= 2
+        assert app.selected_project_id == "p1"
+
+
 async def test_collapse_state_persists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     state_root, _, _ = seed(tmp_path)
@@ -219,6 +268,190 @@ async def test_filter_narrows_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         await pilot.press(*"beta")
         await pilot.pause(0.3)
         assert "p2:s3" in app._session_nodes
+
+
+async def test_last_selection_is_restored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, state = seed(tmp_path)
+    state.last_project_id = "p1"
+    state.last_session_id = "s2"
+    StateStore(state_root).save(state)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app.selected_session_id == "s2"
+
+
+async def test_project_context_keeps_open_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app._project_context = True
+        app._rebuild_tree()
+        await pilot.pause()
+        assert app.selected_session_id == "s1"
+        assert app.query_one(SessionPane).send_button.disabled is True
+
+
+async def test_cannot_start_restores_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([RunEvent("cannot_start", "missing omn")]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "keep me"
+        await pilot.pause()
+        await pilot.click("#send")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "cannot_start")
+        assert pane.task.text == "keep me"
+
+
+async def test_quit_interrupts_active_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from script.tui.screens import QuitConfirmScreen
+
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    gate = asyncio.Event()
+    factory = Factory([RunEvent("started"), RunEvent("wait"), RunEvent("exit", exit_code=0)], gate)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=factory,
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "work"
+        await pilot.pause()
+        await pilot.click("#send")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "running")
+        app.action_quit()
+        await pilot.pause()
+        assert isinstance(app.screen, QuitConfirmScreen)
+        await pilot.click("#confirm")
+        await pilot.pause(0.3)
+        assert factory.runners[0].cancelled is True
+        assert app._status.get("p1:s1") == "interrupted"
+
+
+async def test_real_runner_cancel_through_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from script.tui.runner import SubprocessRunner
+
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    code = "import time\nprint('ready', flush=True)\ntime.sleep(30)\n"
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=lambda: SubprocessRunner(
+            tmp_path,
+            lambda request: [sys.executable, "-u", "-c", code],
+        ),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "sleep"
+        await pilot.pause()
+        await pilot.click("#send")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "running")
+        await pilot.click("#cancel")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "canceled")
+        assert "p1:s1" not in app._active_runs
+
+
+async def test_duplicate_session_dialog_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.click("#add-session")
+        await pilot.pause()
+        app.screen.query_one("#name", Input).value = "DEFAULT"
+        await pilot.click("#add")
+        await pilot.pause()
+        assert len(app.state.projects[0].sessions) == 2
+        assert app.screen.__class__.__name__ == "AddSessionScreen"
+
+
+async def test_empty_stdout_shows_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([RunEvent("started"), RunEvent("exit", exit_code=0)]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "quiet"
+        await pilot.pause()
+        await pilot.click("#send")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "succeeded")
+        assert "completed without output" in " ".join(
+            str(line.text) for line in app.query_one(RichLog).lines
+        )
+
+
+async def test_save_failure_keeps_banner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+
+        def fail(state):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(app.store, "save", fail)
+        app._save_state()
+        await pilot.pause()
+        banner = app.query_one("#banner", Static)
+        assert banner.display is True
+        assert "disk full" in banner.render().plain
 
 
 async def test_narrow_layout_keeps_controls_visible(
@@ -347,6 +580,8 @@ async def test_stale_run_blocks_until_confirmed(
         await pilot.pause()
         pane = app.query_one(SessionPane)
         assert app._status["p1:s1"] == "interrupted"
+        pane.task.text = "next"
+        await pilot.pause()
         assert pane.send_button.disabled is True
         assert pane.confirm_button.display is True
         await pilot.click("#confirm-stopped")
@@ -493,7 +728,7 @@ async def test_unconfirmed_kill_blocks_session(tmp_path: Path, monkeypatch: pyte
         await pilot.click("#send")
         await wait_for(pilot, lambda: app._status.get("p1:s1") == "running")
         await pilot.click("#cancel")
-        await wait_for(pilot, lambda: app._status.get("p1:s1") == "canceled")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "kill_unconfirmed")
         assert "p1:s1" in app._stale
         assert pane.confirm_button.display is True
 
@@ -530,3 +765,15 @@ def test_main_module_is_importable() -> None:
     from script.tui.__main__ import main
 
     assert callable(main)
+
+
+def test_main_refuses_second_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import script.tui.__main__ as entry
+
+    monkeypatch.setattr(entry, "default_state_root", lambda: tmp_path / "state")
+    lock = entry.InstanceLock(tmp_path / "state")
+    assert lock.acquire() is True
+    try:
+        assert entry.main() == 1
+    finally:
+        lock.release()
