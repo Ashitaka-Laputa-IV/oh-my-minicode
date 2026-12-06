@@ -17,11 +17,17 @@ from deepagents import (
     create_deep_agent,
     register_harness_profile,
 )
-from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
+from deepagents.backends import (
+    CompositeBackend,
+    FilesystemBackend,
+    LocalShellBackend,
+    StateBackend,
+)
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from oh_my_minicode.backend import PolicyBackend, PolicyCompositeBackend
+from oh_my_minicode.backend import FileRouteCompositeBackend
+from oh_my_minicode.middleware import ShellPolicyMiddleware
 
 DEFAULT_MODEL = "hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
@@ -63,12 +69,12 @@ def build_model(api_key: str, session: str | None) -> ChatOpenAI:
 
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
-    return PolicyCompositeBackend(
-        default=PolicyBackend(root_dir=resolved_path, inherit_env=True),
+    return FileRouteCompositeBackend(
+        default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
         routes={
             # Filesystem permissions reject execution-capable defaults unless
             # every permission path is route-scoped; keep file tools on a
-            # non-execution backend and execute on the policy default.
+            # non-execution backend and execute on the default.
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             "/large_tool_results/": StateBackend(),
             "/conversation_history/": StateBackend(),
@@ -114,6 +120,7 @@ def build_agent(
 ):
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
+    shell_policy = ShellPolicyMiddleware(resolved_path)
     register_harness_profile(
         f"openai:{DEFAULT_MODEL}",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
@@ -152,13 +159,13 @@ def build_agent(
                 mode="deny",
             ),
         ],
-        middleware=[memory],
+        middleware=[memory, shell_policy],
         subagents=[
             {
                 "name": "general-purpose",
                 "description": "General-purpose subagent for isolated subtasks.",
                 "system_prompt": system_prompt,
-                "middleware": [memory],
+                "middleware": [memory, shell_policy],
             }
         ],
         checkpointer=checkpointer,

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from deepagents.backends import LocalShellBackend
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -23,7 +24,7 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
-from oh_my_minicode.backend import PolicyBackend, PolicyCompositeBackend
+from oh_my_minicode.backend import FileRouteCompositeBackend
 
 
 class FakeModel(BaseChatModel):
@@ -520,8 +521,8 @@ def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
 def test_build_backend_uses_policy_backend(tmp_path: Path):
     backend = build_backend(tmp_path)
 
-    assert isinstance(backend, PolicyCompositeBackend)
-    assert isinstance(backend.default, PolicyBackend)
+    assert isinstance(backend, FileRouteCompositeBackend)
+    assert isinstance(backend.default, LocalShellBackend)
     assert "/" in backend.routes
     assert "/large_tool_results/" in backend.routes
     assert "/conversation_history/" in backend.routes
@@ -656,6 +657,7 @@ def test_main_agent_execute_denial_is_a_tool_error(tmp_path: Path):
     assert execute_results[-1].status == "error"
     assert execute_results[-1].artifact is None
     assert "策略拒绝" in execute_results[-1].content
+    assert "Invalid parameter" not in execute_results[-1].content
 
 
 def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
@@ -682,3 +684,4 @@ def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
     assert execute_results[-1].status == "error"
     assert execute_results[-1].artifact is None
     assert "策略拒绝" in execute_results[-1].content
+    assert "Invalid parameter" not in execute_results[-1].content

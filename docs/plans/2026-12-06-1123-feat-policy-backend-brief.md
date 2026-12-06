@@ -1,4 +1,4 @@
-# PolicyBackend 精简版（审批用）
+# Shell Policy 精简版（审批用）
 
 完整计划：`docs/plans/2026-12-06-1123-feat-policy-backend-plan.md`
 
@@ -6,23 +6,24 @@
 
 ## 命名
 
-按你的意见拆开：`policy.py` 放规则、`PolicyDenied` 和 matcher，`backend.py` 放 `PolicyBackend`。类名保留 `PolicyBackend`，因为它实现的是 backend 协议；`Policy` 会让人以为是纯规则对象。
+按你的意见拆开：`policy.py` 放规则和 matcher，`middleware.py` 放 `ShellPolicyMiddleware`，`backend.py` 只留 `FileRouteCompositeBackend`。策略放在中间件，和官方 Deep Agents Code 的 `ShellAllowListMiddleware` 同一个形状。
 
 ## 一句话
 
-在 `execute` 进 shell 前加固定黑名单，拦破坏性删除、推 main/强推、丢弃未提交修改、读密钥、提权；文件工具走独立的 `/` `FilesystemBackend` route，再用 `FilesystemPermission` 挡住 `/.env`、`/.env.*`、`/.git` 的直接读取和根目录删除。拒绝变成工具错误，任务继续，其他行为不变。
+在 `execute` 进 shell 前用 `wrap_tool_call` 跑固定黑名单，拦破坏性删除、推 main/强推、丢弃未提交修改、读密钥、提权；文件工具走独立的 `/` `FilesystemBackend` route，再用 `FilesystemPermission` 挡住 `/.env`、`/.env.*`、`.git` 的直接读取和根目录删除。拒绝变成 `ToolMessage(status="error")`，任务继续，其他行为不变。
 
 ## 会不会被其他中间件绕过
 
-- `execute` 不会被路由、memory、文件工具绕过：`CompositeBackend.execute` 永远走默认 backend，而默认就是 `PolicyBackend`；子代理拿同一个 backend。memory 只读 `AGENTS.md`，不执行命令。
-- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。`PolicyCompositeBackend` 在根 `glob`/`grep` 时只查一次，避免重复结果。`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")`、`read_file("/apps/.env")`、`write_file("/.env")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
+- `execute` 走 `LocalShellBackend` default；主 agent 和显式 `general-purpose` 子代理各挂一个 `ShellPolicyMiddleware`，所以子代理也经过同一检查。
+- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。`FileRouteCompositeBackend` 在根 `glob`/`grep` 时只查一次，避免重复结果。`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")`、`read_file("/apps/.env")`、`write_file("/.env")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
 
 ## 改哪里
 
-- 新增 `src/oh_my_minicode/policy.py`：规则、`PolicyDenied(ValueError)`、matcher。
-- 新增 `src/oh_my_minicode/backend.py`：`PolicyBackend(LocalShellBackend)`。
-- `build_backend` 默认 backend 换成 `PolicyBackend`，加 `/` 的 `FilesystemBackend` 文件 route；`build_agent` 加 `permissions`；memory 不动。
-- 更新 execute 描述、CLI help、README；加 `tests/test_policy.py`、`tests/test_backend.py`，补 `tests/test_agent.py`。
+- 新增 `src/oh_my_minicode/policy.py`：规则和 matcher。
+- 新增 `src/oh_my_minicode/middleware.py`：`ShellPolicyMiddleware(AgentMiddleware)`。
+- 新增 `src/oh_my_minicode/backend.py`：`FileRouteCompositeBackend`。
+- `build_backend` 默认 backend 换成 `LocalShellBackend`，加 `/` 的 `FilesystemBackend` 文件 route；`build_agent` 加 `permissions` 和中间件；memory 不动。
+- 更新 execute 描述、CLI help、README；加 `tests/test_policy.py`、`tests/test_middleware.py`，补 `tests/test_agent.py`。
 
 ## 拦什么
 
@@ -37,14 +38,14 @@
 
 ## 拒绝怎么表现
 
-`PolicyDenied(ValueError)` 在启动 shell 前抛出。deepagents 返回 `ToolMessage(status="error", artifact=None)`，内容带固定前缀 `Error: Invalid parameter.` 加中文原因。命令不执行，不回显命令，本轮继续。
+`ShellPolicyMiddleware._rejection` 在 `execute` 工具执行前返回 `ToolMessage(status="error", artifact=None)`，内容是中文原因；命令不执行，不回显命令，本轮继续。这是官方 `ShellAllowListMiddleware` 的中间件形状，不再依赖 `ValueError` 或 `Error: Invalid parameter.` 前缀。
 
 ## 官方文档调研：更好的安全
 
 1. `permissions`：文件工具路径级 allow/deny。已采用最小 `.env`/`.env.*`/`.git` 规则（`.env.*` 只做读拒绝）；不覆盖 execute。deepagents 0.7.44 要求 permissions 和 execution backend 共存时所有 path 都在 route 下，所以文件工具走 `/` 的 `FilesystemBackend` route。`interrupt` 模式需要交互式 resume，当前一次性 CLI 不适用。
 2. HITL `interrupt_on`：同样需要 resume。要做就得先加 CLI 审批循环，属于更大改动。
 3. sandbox backend：LangSmith/Daytona/E2B/Modal 等，真正隔离。需要 provider、凭据和远程环境，适合下一步。
-4. 结论：`PolicyBackend` 加最小 `FilesystemPermission` 是当前“不错的安全”的组合；真隔离用 sandbox。
+4. 结论：`ShellPolicyMiddleware` 加最小 `FilesystemPermission` 是当前“不错的安全”的组合；真隔离用 sandbox。
 
 ## 验收
 

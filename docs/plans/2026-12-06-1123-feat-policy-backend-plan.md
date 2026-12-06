@@ -1,5 +1,5 @@
 ---
-title: PolicyBackend Execution Policy - Plan
+title: Shell Policy Middleware - Plan
 type: feat
 date: 2026-12-06
 artifact_contract: ce-unified-plan/v1
@@ -7,15 +7,15 @@ product_contract_source: ce-plan-bootstrap
 execution: code
 ---
 
-# PolicyBackend Execution Policy - Plan
+# Shell Policy Middleware - Plan
 
 ## Goal Capsule
 
 - **Objective:** 常见的高风险 shell 命令（破坏性删除、推 main/强推、丢弃未提交修改、读密钥、提权）在执行前被拒绝，普通开发命令照常运行；被拒绝后 agent 能继续完成或说明限制，CLI 的退出码和输出约定不变。
-- **Means:** `PolicyBackend` 作为默认 backend 管 `execute`（KTD1, KTD5）；文件工具走 `/` 的 `FilesystemBackend` route，再用最小 `FilesystemPermission` 保护 `/.env`、`/.env.*`、`/.git`（KTD6）。
+- **Means:** `ShellPolicyMiddleware` 用官方 `wrap_tool_call` / `awrap_tool_call` 模式在 `execute` 工具前检查（KTD1, KTD4）；文件工具走 `/` 的 `FilesystemBackend` route，再用最小 `FilesystemPermission` 保护 `/.env`、`/.env.*`、`/.git`（KTD6）。
 - **Authority:** 用户确认的范围优先；其次是 `AGENTS.md` 的红线和 PR 流程；本计划的决定覆盖代码注释。
 - **Execution profile:** 一个 PR，分支 `feat/PolicyBackend`，worktree `../omm-wt/feat-PolicyBackend`；实现会话 `Ashitaka-Bot`，审查会话 `Kurokawa-Bot`。
-- **Stop conditions:** 如果规则会挡住仓库测试自己的命令，停下来问，不要削弱测试；如果 deepagents 0.7.x 改变了 `ValueError` 或 `execute` 的行为，停下来重新计划；如果用户要的是“所有工具都不能读密钥/删工作区”，停下来扩范围，因为本计划只覆盖 `execute` 加 `.env`/`.git` 文件权限。
+- **Stop conditions:** 如果规则会挡住仓库测试自己的命令，停下来问，不要削弱测试；如果 deepagents 0.7.x 改变了 `wrap_tool_call` 或 `ToolMessage` 的行为，停下来重新计划；如果用户要的是“所有工具都不能读密钥/删工作区”，停下来扩范围，因为本计划只覆盖 `execute` 加 `.env`/`.git` 文件权限。
 - **Who finishes and ships:** 实现会话完成 U1/U2/U3、自检、rebase、推分支和 PR；审查会话只读 diff 和留 P0/P1。
 
 ---
@@ -24,13 +24,13 @@ execution: code
 
 ### Summary
 
-新增 `PolicyBackend`，在 `execute` 命令进入主机 shell 前按固定黑名单拦截高危命令；拒绝会变成可恢复的工具错误，主 agent 和 `general-purpose` 子代理继续运行。文件工具走独立的 `/` `FilesystemBackend` route，再加一层最小 `FilesystemPermission`，挡住 `/.env`、`/.env.*`、`.git` 的直接读取和根目录删除。普通命令、其余文件工具、会话和 CLI 退出码不变；不是沙箱。
+新增 `ShellPolicyMiddleware`，在 `execute` 命令进入主机 shell 前按固定黑名单拦截高危命令；拒绝作为 `ToolMessage(status="error")` 返回，主 agent 和 `general-purpose` 子代理继续运行。文件工具走独立的 `/` `FilesystemBackend` route，再加一层最小 `FilesystemPermission`，挡住 `/.env`、`/.env.*`、`.git` 的直接读取和根目录删除。普通命令、其余文件工具、会话和 CLI 退出码不变；不是沙箱。
 
 ### Problem Frame
 
 当前 `execute` 直接以调用者权限运行任意 shell，继承包括 API key 的环境。提示词要求 agent 不读密钥、不乱推，但没有执行层强制；一次误操作就可能删除工作区外的文件、推送 `main` 或把密钥打印到日志。
 
-deepagents 0.7.44 没有内置的 `PolicyBackend`。官方文档建议在 backend 上挂策略钩子；`permissions` 只覆盖文件工具，不覆盖 `execute`；HITL 需要交互式恢复，和这个一次性 CLI 不匹配。因此在 backend 这一层加一道尽力而为的检查是当前最小的落点。
+deepagents 0.7.44 的 `permissions` 只覆盖文件工具，不覆盖 `execute`；HITL 需要交互式恢复，和这个一次性 CLI 不匹配。官方 Deep Agents Code 对非交互 shell 用 `ShellAllowListMiddleware`：`wrap_tool_call` 在工具执行前检查，拒绝时返回 `ToolMessage(status="error")`，不抛异常、不暂停图。本计划沿用这个中间件形状，把检查内容换成适合本项目的固定黑名单。
 
 这道检查针对常见的模型误操作，不针对对抗性绕过。字符串匹配可以被嵌套 shell、解释器、编码或脚本绕过；文件工具只加 `.env`/`.git` 的最小保护，其他密钥文件仍可读。计划会把这些边界写进 README 和帮助文本，避免给出“已经隔离”的错觉。
 
@@ -103,7 +103,7 @@ deepagents 0.7.44 没有内置的 `PolicyBackend`。官方文档建议在 backen
 
 ### Key Technical Decisions
 
-- KTD1. **Subclass `LocalShellBackend` and override only `execute`.** `PolicyBackend` 先检查，再调用 `super().execute`；保留 `timeout` 关键字。继承的 `aexecute` 检测到 `execute` 被覆盖后会通过 `asyncio.to_thread` 回到 `execute`，所以同步和异步路径都经过策略。代价是异步调用失去 `LocalShellBackend` 的取消感知进程清理；CLI 用同步 `agent.stream`，当前不受影响。另起一个实现完整协议的 wrapper 要委托所有文件方法，还会因为不满足 `SandboxBackendProtocol` 让 `execute` 工具消失；不选。
+- KTD1. **Use an `AgentMiddleware` with `wrap_tool_call` / `awrap_tool_call`.** `ShellPolicyMiddleware` 在 `execute` 工具执行前检查命令；拒绝时直接返回 `ToolMessage(status="error")`，不调用 handler，也不抛异常。这是官方 Deep Agents Code `ShellAllowListMiddleware` 的形状：同步和异步走同一份 `_rejection`，主 agent 和 `general-purpose` 子代理各挂一份，默认 backend 保持 `LocalShellBackend`，不再覆盖 `execute`。代价是策略写在中间件而不是 backend；好处是拒绝路径不依赖 `ValueError` 或 deepagents 的内部异常处理。
 - KTD2. **Matcher contract: case-insensitive, whitespace-tolerant, segment-aware.** 命令按 `&&`、`&`、`||`、`;`、`|` 和换行切段；命令类规则只看每段开头（先剥掉前导 `FOO=bar`/`env FOO=bar` 赋值和 `env`/`command`/`nohup`/`time` 包装），带选项的包装无法解析时保守拒绝。`cd`/`pushd`/`Set-Location` 段会更新后续段的 effective cwd，只信任 `&&` 连接的下一段；`;`、`&`、`||` 后 cwd 视为未知，后续删除/裸 push 保守拒绝。命中第一条规则就拒绝。引号里的分隔符可能造成过度拒绝，方向是安全的。这样 `echo ok && rm -rf /` 会被拦，`git commit -m "don't push main"`、`git stash push` 和 `ruff format .` 不会被命令规则误伤。路径规则仍会在提交信息里命中 `.env`，这是已知误报。
 - KTD3. **Rule groups.**
 
@@ -117,25 +117,24 @@ deepagents 0.7.44 没有内置的 `PolicyBackend`。官方文档建议在 backen
   | 提权/系统 | `sudo`、`runas`、`doas`；`reg add/delete`；`sc create/delete/config/start/stop`；`net user ... /add`；`Set-ExecutionPolicy`；`bcdedit`；`takeown`；`chmod -R 777 /`；`chown -R ... /` | `sc query`、`reg query`、`chmod +x script.sh`、`icacls file`（只读） |
 
   规则顺序按“更具体在前”：`main`/`master` 目标先于 `--force-with-lease` 的放行；工作区根/祖先/工作区外删除先于普通子目录放行。删除目标要展开环境变量、规范化 `/` 和 `\`、解析 `.`/`..`/相对路径后和工作区根比较；区分工作区、工作区祖先、家目录和工作区外路径，不要用宽泛的 `C:\Users\` 规则误伤工作区绝对路径。`git push` 要先解析 `-C`/`--git-dir`/`--work-tree` 和 refspec；读不到时保守拒绝。
-- KTD4. **Denial is a `PolicyDenied(ValueError)` raised before `super().execute`.** deepagents 的 execute 工具在 0.7.44 捕获 `ValueError`，返回 `ToolMessage(status="error", artifact=None)`，内容前缀是固定的 `Error: Invalid parameter.`，后面跟我们的完整句子原因；本轮继续。`RuntimeError` 之类的其他异常会冒到 `run()`，CLI 以 1 退出，模型看不到工具结果，必须避免。拒绝原因不包含命令或命中的值；模型应当换一种做法，或告诉用户需要手动执行。`ExecuteResponse(exit_code=126)` 也能继续，但会显示成普通命令失败（status success），不选。
-- KTD5. **Place `PolicyBackend` as `CompositeBackend.default`, not a wrapper.** `CompositeBackend.execute` 总是委托默认 backend；`supports_execution` 检查默认 backend 是否是 `SandboxBackendProtocol`。把策略放在默认位，既保住 `execute` 工具，也自动覆盖主 agent 和 `general-purpose` 子代理（`SubAgentMiddleware` 拿同一个 backend）。`build_backend` 用 `PolicyCompositeBackend`，在 `path` 为 `None`/`/` 的 `glob`/`grep` 上只查 `/` 文件 route，避免同一棵树被 default 和 `/` route 搜索两次。两个 `StateBackend` 路由和 `build_memory` 不动。
-- KTD6. **Add a minimal `FilesystemPermission` layer for file tools.** 在 `create_deep_agent` 传 `permissions`：先允许 `/.env.example`、`/.env.sample`、`/.env.template` 及嵌套模板，再拒绝 `/.env.*` 的读，以及 `/.env`、`/.git`、`/.git/**` 的读和写；再加 `/**/.env`、`/**/.env.*`、`/**/.git/**` 的只读拒绝（读规则不参与递归删除检查）。`/.env.*` 只做读拒绝，因为写拒绝的宽 glob 会让 `delete("/build")` 也被保守的递归删除检查挡住：`deepagents/backends/utils.py` 的 `_glob_anchor` 对 `/.env.*` 返回 `/`（通配符在根段），`deepagents/middleware/filesystem.py` 的 `_wildcard_delete_overlap` 对 anchor `/` 直接返回 True。`FilesystemMiddleware` 0.7.44 在 default 支持 execute 时拒绝 permissions，除非所有 permission path 都以某个 route prefix 开头；因此 `build_backend` 加 `/` 的 `FilesystemBackend` route 承载文件工具，`execute` 仍走 default `PolicyBackend`。Permissions 只覆盖内置文件工具（`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`），不覆盖 `execute`；声明式子代理默认继承。literal `/.env`/`/.git` 的 deny 会和 workspace 根重叠，所以 `delete("/")` 被拒，`delete("/build")` 仍然允许；已在 deepagents 0.7.44 实测。没有用 `interrupt` 模式，因为一次性 CLI 没有 resume 循环。宽 glob（如 `/**/*.pem`）会因为保守的 delete 检查挡住所有递归删除，所以没有采用。
+- KTD4. **Denial is a `ToolMessage(status="error")` returned from middleware.** `_rejection` 在 handler 之前返回完整原因，`tool_call_id` 取自请求，`artifact` 保持 `None`；图不暂停、不抛异常，模型直接看到拒绝文本，CLI 退出码不变。拒绝原因不包含命令或命中的值；模型应当换一种做法，或告诉用户需要手动执行。官方 `ShellAllowListMiddleware` 用同一形状；差异是它在拒绝文本里回显命令，我们故意不回显，避免把密钥带进上下文。
+- KTD5. **Keep `LocalShellBackend` as the default and attach the middleware twice.** `CompositeBackend.execute` 仍委托默认 backend；`build_backend` 默认用 `LocalShellBackend`，`build_agent` 在主 agent 的 `middleware` 和显式 `general-purpose` 子代理的 `middleware` 里各放一个 `ShellPolicyMiddleware`。`build_backend` 用 `FileRouteCompositeBackend`，在 `path` 为 `None`/`/` 的 `glob`/`grep` 上只查 `/` 文件 route，避免同一棵树被 default 和 `/` route 搜索两次。两个 `StateBackend` 路由和 `build_memory` 不动。
+- KTD6. **Add a minimal `FilesystemPermission` layer for file tools.** 在 `create_deep_agent` 传 `permissions`：先允许 `/.env.example`、`/.env.sample`、`/.env.template` 及嵌套模板，再拒绝 `/.env.*` 的读，以及 `/.env`、`/.git`、`/.git/**` 的读和写；再加 `/**/.env`、`/**/.env.*`、`/**/.git/**` 的只读拒绝（读规则不参与递归删除检查）。`/.env.*` 只做读拒绝，因为写拒绝的宽 glob 会让 `delete("/build")` 也被保守的递归删除检查挡住：`deepagents/backends/utils.py` 的 `_glob_anchor` 对 `/.env.*` 返回 `/`（通配符在根段），`deepagents/middleware/filesystem.py` 的 `_wildcard_delete_overlap` 对 anchor `/` 直接返回 True。`FilesystemMiddleware` 0.7.44 在 default 支持 execute 时拒绝 permissions，除非所有 permission path 都以某个 route prefix 开头；因此 `build_backend` 加 `/` 的 `FilesystemBackend` route 承载文件工具，`execute` 仍走 default `LocalShellBackend`。Permissions 只覆盖内置文件工具（`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`），不覆盖 `execute`；声明式子代理默认继承。literal `/.env`/`/.git` 的 deny 会和 workspace 根重叠，所以 `delete("/")` 被拒，`delete("/build")` 仍然允许；已在 deepagents 0.7.44 实测。没有用 `interrupt` 模式，因为一次性 CLI 没有 resume 循环。宽 glob（如 `/**/*.pem`）会因为保守的 delete 检查挡住所有递归删除，所以没有采用。
 
 ### High-Level Technical Design
 
 ```mermaid
 flowchart LR
-  A[Model calls execute] --> B{Policy check}
+  A[Model calls execute] --> B{ShellPolicyMiddleware}
   B -->|allow| C[LocalShellBackend.execute]
   C --> D[Shell result]
-  B -->|deny| E[PolicyDenied ValueError]
-  E --> F[execute tool: ToolMessage status error, artifact None]
+  B -->|deny| E[ToolMessage status error]
   D --> G[ToolMessage status success]
-  F --> H[Agent continues]
+  E --> H[Agent continues]
   G --> H
 ```
 
-The check sits before `Popen`. A denial is a control-flow stop, not a shell failure; the tool wrapper turns the `ValueError` into a model-visible error and the graph continues. `run()` prints the tool result to stderr as it does for any tool.
+The check sits in the middleware, before the execute tool calls the backend. A denial is a control-flow stop, not a shell failure; the tool result is a model-visible error and the graph continues. `run()` prints it to stderr as it does for any tool.
 
 ### Implementation Constraints
 
@@ -156,29 +155,29 @@ The check sits before `Popen`. A denial is a control-flow stop, not a shell fail
 | 裸 `git push` 的仓库/分支解析依赖 git 元数据；读不到时保守拒绝 | 中 | 解析 `-C`/`--git-dir`/`--work-tree`、refspec 和当前分支；读不到就拒绝并提示显式指定非 main 分支；测试 temp repo |
 | git 工作区丢弃规则可能挡住合法恢复 | 中 | 只拦 `reset --hard`/`clean -f`/`checkout -- .`/`restore .`；放行 `git stash`/`git commit`；拒绝信息给替代 |
 | Windows 形式只在字符串层测试，CI 不执行 | 中 | 字符串用例覆盖 cmd/PowerShell；实现会话在 Windows 上手动跑 matcher 测试 |
-| 异步调用失去取消感知清理 | 低 | CLI 同步；在 KTD1 记录，未来异步入口再补 |
-| deepagents 0.7.x 改 `ValueError` 包装或 execute 行为 | 低 | 版本 pin <0.8；测试固定状态 error/artifact None；升级时重跑 |
-| permissions 与 execution backend 的兼容限制 | 中 | 文件工具走 `/` 的 `FilesystemBackend` route，`execute` 留在 `PolicyBackend` default；`FilesystemMiddleware` 的 route-scope 检查由测试覆盖 |
-| 拒绝信息前缀 `Invalid parameter.` 可能让模型误解 | 低 | 原因写成完整句子并给安全替代；EXECUTE_DESCRIPTION 说明拒绝是最终结果 |
+| deepagents/LangChain 0.7.x 改 `wrap_tool_call` 或 `ToolMessage` 行为 | 低 | 版本 pin <0.8；测试固定状态 error/artifact None；升级时重跑 |
+| permissions 与 execution backend 的兼容限制 | 中 | 文件工具走 `/` 的 `FilesystemBackend` route，`execute` 留在 `LocalShellBackend` default；`FilesystemMiddleware` 的 route-scope 检查由测试覆盖 |
+| 模型可能重试被拒命令 | 低 | 原因写成完整句子并给安全替代；EXECUTE_DESCRIPTION 说明拒绝是最终结果 |
 | stderr 只脱敏 API key；SQLite 历史明文保存命令和消息 | 中 | 拒绝信息不回显命令；README 已警告 `.omn/` 是敏感目录；记录为已知限制；后续做参数脱敏 |
 | FakeModel 不能证明真实模型会停止重试 | 中 | 在 Verification Contract 加一次手动真实 denial 检查；记录最终回答和退出码；没有 key 时注明未跑 |
 | 子代理拒绝不一定出现在 CLI stderr | 低 | 主 agent 会收到子代理的最终回答；后续加审计日志 |
 
-Depends on deepagents 0.7.44's `ValueError` handling and `LocalShellBackend.execute`; no new packages.
+Depends on LangChain's `AgentMiddleware.wrap_tool_call` / `awrap_tool_call` and `LocalShellBackend`; no new packages.
 
 ### Alternatives Considered
 
 - **HITL middleware (`interrupt_on={"execute": True}`):** 需要交互式 resume；这个 CLI 一次运行、没有恢复循环，会停在 interrupt。拒绝。
 - **`FilesystemPermission`:** 作为第二层采纳（KTD6）。只覆盖文件工具，不覆盖 `execute`；literal `/.env`/`.git` 的读写 deny 和 `/.env.*` 的读 deny 能挡住 `read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")` 和 `delete("/")`，同时允许 `delete("/build")`（在 deepagents 0.7.44 实测）。`/.env.*` 不能做写 deny，否则保守的递归删除检查会把 `delete("/build")` 也挡住；它的通配符在根目录段，anchor 是 `/`。
 - **Sandbox backend:** 真正隔离，但引入 provider/依赖和运维模型；超出这次范围。
-- **Generic wrapper implementing `SandboxBackendProtocol`:** 要委托所有文件方法，且一旦不再满足协议就会让 `execute` 消失；子类更小。
+- **Backend policy hook (subclass `LocalShellBackend`):** 第一版用过；拒绝要抛 `ValueError` 才能拿到 `status="error"`，模型会看到固定的 `Error: Invalid parameter.` 前缀，且异步取消清理会受影响。官方非交互路径用中间件，不选。
+- **Generic wrapper implementing `SandboxBackendProtocol`:** 要委托所有文件方法，且一旦不再满足协议就会让 `execute` 消失；中间件不碰 backend，更小。
 - **`ExecuteResponse(exit_code=126)`:** 能继续，但显示为普通命令失败（status success），不满足“工具错误”的语义。
 - **Allow-list:** 用户已否决；会挡住普通开发命令。
 - **Shell parser / AST:** 没有现成依赖，按 shell 区分且脆弱；分段正则 + 目标判断是当前最小版本。
 
 ### System-Wide Impact
 
-主 agent 和 `general-purpose` 子代理共享同一个 `CompositeBackend`：execute 走 default `PolicyBackend`，文件工具走 `/` 的 `FilesystemBackend` route；`.env`/`.git` permission 也由子代理继承。`MemoryMiddleware` 只走文件读取，不走 `execute`，保持不变。CLI 的 stdout/stderr 分工和退出码不变；拒绝会以工具错误出现在模型上下文和 stderr 进度里。没有数据库、schema 或外部 API 变更。安全姿态是“降低常见误操作”，不是隔离。
+主 agent 和 `general-purpose` 子代理共享同一个 `CompositeBackend`：execute 走 default `LocalShellBackend`，文件工具走 `/` 的 `FilesystemBackend` route；两者各自挂一个 `ShellPolicyMiddleware`，`.env`/`.git` permission 也由子代理继承。`MemoryMiddleware` 只走文件读取，不走 `execute`，保持不变。CLI 的 stdout/stderr 分工和退出码不变；拒绝会以工具错误出现在模型上下文和 stderr 进度里。没有数据库、schema 或外部 API 变更。安全姿态是“降低常见误操作”，不是隔离。
 
 ---
 
@@ -194,22 +193,22 @@ Depends on deepagents 0.7.44's `ValueError` handling and `LocalShellBackend.exec
 
 **Files:**
 
-- `src/oh_my_minicode/policy.py` (new) — `PolicyDenied`, rule groups, matcher.
-- `tests/test_policy.py` (new) — matcher tests. This seam catches rule and matcher behavior; it misses the backend protocol, the deepagents tool wrapper, and the model loop, which U2/U3 cover.
+- `src/oh_my_minicode/policy.py` (new) — rule groups and matcher.
+- `src/oh_my_minicode/middleware.py` (new) — `ShellPolicyMiddleware`.
+- `tests/test_policy.py` (new) — matcher tests. This seam catches rule and matcher behavior; it misses the tool wrapper and the model loop, which U2/U3 cover.
 
 **Approach:**
 
 Implements KD1 (default-allow deny-list) and KD2 (denial as a recoverable tool error) through KTD2, KTD3, and KTD4.
 
-1. Define `PolicyDenied(ValueError)`; the message is a full sentence naming the category and a safe alternative, never the command (KTD4).
-2. Define the rule groups from KTD3: command-position rules (destructive delete families, git push, git working-tree, privilege, env dumps) and path/argument rules (secret files). Order specific rules before generic ones.
-3. Add a pure matcher taking the command and workspace root. It splits on shell separators (`&&`, `&`, `||`, `;`, `|`, newlines), applies command rules at segment starts, applies path rules within segments, normalizes `/` and `\` and expands `~`/`$HOME`/`%USERPROFILE%`/`$env:USERPROFILE` before comparing delete targets with the workspace root/ancestors, and resolves the git repository (`-C`/`--git-dir`/`--work-tree`) and destination branch for every push. It returns the first reason or `None` (KTD2). It is total: empty/whitespace returns `None`; internal matcher errors become a `PolicyDenied`, never another exception type.
-4. Add a module comment that the matcher is best-effort, not a security boundary.
+1. Define the rule groups from KTD3: command-position rules (destructive delete families, git push, git working-tree, privilege, env dumps) and path/argument rules (secret files). Order specific rules before generic ones.
+2. Add a pure matcher taking the command and workspace root. It splits on shell separators (`&&`, `&`, `||`, `;`, `|`, newlines), applies command rules at segment starts, applies path rules within segments, normalizes `/` and `\` and expands `~`/`$HOME`/`%USERPROFILE%`/`$env:USERPROFILE` before comparing delete targets with the workspace root/ancestors, and resolves the git repository (`-C`/`--git-dir`/`--work-tree`) and destination branch for every push. It returns the first reason or `None` (KTD2). It is total: empty/whitespace returns `None`; internal matcher errors return `_CHECK_ERROR_REASON`, never another exception type.
+3. Add a module comment that the matcher is best-effort, not a security boundary.
 
 **Patterns to follow:**
 
 - Existing pytest style in `tests/test_agent.py`: table-driven matcher tests.
-- deepagents 0.7.44's `ValueError` handling in `deepagents/middleware/filesystem.py`.
+- Official Deep Agents Code `is_shell_command_allowed` for the segment/`shlex` shape.
 
 **Test scenarios:**
 
@@ -233,14 +232,14 @@ Implements KD1 (default-allow deny-list) and KD2 (denial as a recoverable tool e
 - Allow privilege near-misses: `sc query foo`, `reg query HKLM\...`, and `chmod +x script.sh` return no reason.
 - Catch chains and variants: `echo ok && rm -rf /`, `echo ok & rm -rf /`, `echo ok & del /f /s /q C:\`, `echo ok; sudo ...`, a newline-separated pair, `RM -RF /`, `GH PR MERGE`, and `git  push  origin  main` return a denial reason.
 - Avoid command-position false positives: `ruff format .`, `echo "rm -rf /"`, and `pytest -k shutdown` return no reason.
-- Total function: empty and whitespace-only commands return no reason; a 10k-character command is decided without error; an internal matcher error becomes `PolicyDenied`.
-- Denial text: `str(exc)` contains the category/reason and does not contain a fake secret embedded in the command.
+- Total function: empty and whitespace-only commands return no reason; a 10k-character command is decided without error; an internal matcher error returns the fixed fail-closed reason.
+- Denial text: the reason contains the category and does not contain a fake secret embedded in the command.
 
 **Verification:** `uv run pytest -q tests/test_policy.py` passes; the test matrix above is the contract.
 
-### U2. Add the PolicyBackend wrapper
+### U2. Add the ShellPolicyMiddleware
 
-**Goal:** A `PolicyBackend` that checks before the shell runs, raises `PolicyDenied`, and preserves cwd, inherited env, timeout, and output behavior.
+**Goal:** A `ShellPolicyMiddleware` that checks before the shell tool runs, returns a `ToolMessage(status="error")` on denial, and leaves allowed calls untouched.
 
 **Requirements:** R3, R4, R5, R8.
 
@@ -248,35 +247,35 @@ Implements KD1 (default-allow deny-list) and KD2 (denial as a recoverable tool e
 
 **Files:**
 
-- `src/oh_my_minicode/backend.py` (new) — `PolicyBackend(LocalShellBackend)`.
-- `tests/test_backend.py` (new) — backend tests. This seam catches pre-shell denial, timeout, and async routing; it misses the deepagents tool wrapper and the model loop, which U3 covers.
+- `src/oh_my_minicode/middleware.py` (new) — `ShellPolicyMiddleware(AgentMiddleware)`.
+- `tests/test_middleware.py` (new) — middleware tests. This seam catches the rejection shape, pass-through, and async routing; it misses the model loop, which U3 covers.
 
 **Approach:**
 
-1. `PolicyBackend(LocalShellBackend)` overrides only `execute`: delegate non-string/empty input to the base; call the matcher; raise `PolicyDenied` on a reason; otherwise call `super().execute` with the `timeout` keyword (KTD1).
-2. Catch unexpected matcher errors and raise `PolicyDenied` (fail closed).
-3. Do not override `aexecute`; the inherited path routes through `execute`.
-4. Add a module comment that the backend is best-effort, not a security boundary.
+1. `ShellPolicyMiddleware(cwd)` implements `wrap_tool_call` and `awrap_tool_call`. On `execute`, read `request.tool_call["args"]["command"]`, call `check_command(command, self.cwd)`, and return `ToolMessage(content=reason, name="execute", tool_call_id=request.tool_call["id"], status="error")` when denied (KTD1, KTD4).
+2. Do not call `handler` on denial; call it unchanged for allowed commands and non-`execute` tools.
+3. Set `trace_policy = TracePolicy(process_inputs=omit_payload)` so command text stays out of middleware traces.
+4. Add a module comment that this is the official `ShellAllowListMiddleware` shape, with a deny-list instead of an allow-list because the one-shot CLI has no approval loop.
 
 **Patterns to follow:**
 
-- `LocalShellBackend` source in `deepagents/backends/local_shell.py`.
+- Official Deep Agents Code `ShellAllowListMiddleware` in `libs/code/deepagents_code/agent.py`.
 - Existing pytest style in `tests/test_agent.py`.
 
 **Test scenarios:**
 
-- No shell on denial: a blocked command with a marker side effect raises `PolicyDenied` and leaves no marker; monkeypatching `subprocess.Popen` proves it is not called.
-- Timeout: an allowed command with `timeout=` runs and receives the timeout; a denied command with `timeout=` raises `PolicyDenied`.
-- Async: `asyncio.run(backend.aexecute("rm -rf /"))` raises `PolicyDenied`; an allowed async command returns output.
-- Total function: empty and whitespace-only commands delegate to the base backend behavior; non-string direct calls delegate; a 10k-character command is decided without error; an internal matcher error becomes `PolicyDenied`.
-- Denial text: `str(exc)` contains the category/reason and does not contain a fake secret embedded in the command.
-- Exception base: `PolicyDenied` is a `ValueError` subclass.
+- Denied execute: handler is not called; result is a `ToolMessage` with `status="error"`, `name="execute"`, the request's `tool_call_id`, and the policy reason.
+- Allowed execute: handler runs and its tool message is returned unchanged.
+- Non-execute tool: passes through even when the args contain a denied-looking command.
+- Async: `awrap_tool_call` denies and allows the same way.
+- Denial text does not echo the command.
+- Workspace root is passed to `check_command`.
 
-**Verification:** `uv run pytest -q tests/test_backend.py` passes.
+**Verification:** `uv run pytest -q tests/test_middleware.py` passes.
 
-### U3. Wire PolicyBackend and FilesystemPermission, update docs
+### U3. Wire middleware and FilesystemPermission, update docs
 
-**Goal:** The running agent uses `PolicyBackend` for main and subagent execute calls, and `FilesystemPermission` for `/.env`/`.git`, with accurate user and model wording.
+**Goal:** The running agent uses `ShellPolicyMiddleware` for main and subagent execute calls, and `FilesystemPermission` for `/.env`/`.git`, with accurate user and model wording.
 
 **Requirements:** R1, R6, R7, R8, R9.
 
@@ -284,21 +283,22 @@ Implements KD1 (default-allow deny-list) and KD2 (denial as a recoverable tool e
 
 **Files:**
 
-- `src/oh_my_minicode/agent.py` — swap the default; add `permissions`; update `EXECUTE_DESCRIPTION`.
+- `src/oh_my_minicode/agent.py` — default backend, middleware, permissions, `EXECUTE_DESCRIPTION`.
 - `src/oh_my_minicode/cli.py` — epilog.
 - `README.md` — safety section.
-- `tests/test_agent.py` — wiring, file permissions, main/subagent denial, description, regression. This seam catches the deepagents tool wrapper, the permission middleware, and the model loop; it misses real Windows shell execution and live model behavior.
+- `tests/test_agent.py` — wiring, file permissions, main/subagent denial, description, regression. This seam catches the tool wrapper, the permission middleware, and the model loop; it misses real Windows shell execution and live model behavior.
 
 **Approach:**
 
 Implements KD3 (fixed policy) and KD4 (minimal file permission layer) through KTD5, KTD6, and R9.
 
-1. In `build_backend`, use `PolicyCompositeBackend` with the two `StateBackend` routes; replace the default with `PolicyBackend(root_dir=resolved_path, inherit_env=True)`, and add a `/` route to `FilesystemBackend(root_dir=resolved_path, virtual_mode=True)` for file tools (KTD5, KTD6). Do not change `build_memory`.
-2. In `build_agent`, pass `permissions` to `create_deep_agent` (KTD6): allow root and nested `.env.example`/`.env.sample`/`.env.template`; deny read on `/.env.*` and nested `/**/.env`/`/**/.env.*`/`/**/.git/**`; deny read/write on `/.env`, `/.git`, `/.git/**`. The general-purpose subagent inherits the same permissions.
-3. Update `EXECUTE_DESCRIPTION` (R9 model-facing clause) to keep `"主机"` and `"不是隔离的沙箱"`, add the policy categories, say denials are final tool errors, and tell the model to choose another safe route rather than retry or switch tools to bypass (KTD4).
-4. Update the CLI epilog and README safety section (R9 user-facing clause): the execute policy is shell-only, plus the `.env`/`.git` file-tool guard; best-effort, not a sandbox; remaining file-tool gaps; no config; denial is final.
-5. Add tests that drive `build_agent` with `FakeModel`: execute denial and file permission denial both leave no side effect and the run still returns a final answer; the tool messages have the expected status; repeat through `task`/`general-purpose` subagent.
-6. Keep the pinned system-prompt phrases and existing route/tool tests intact.
+1. In `build_backend`, use `FileRouteCompositeBackend` with the two `StateBackend` routes; keep `LocalShellBackend(root_dir=resolved_path, inherit_env=True)` as default, and add a `/` route to `FilesystemBackend(root_dir=resolved_path, virtual_mode=True)` for file tools (KTD5, KTD6). Do not change `build_memory`.
+2. In `build_agent`, add `ShellPolicyMiddleware(resolved_path)` to `middleware` and to the explicit `general-purpose` subagent's `middleware` (KTD1, KTD5).
+3. In `build_agent`, pass `permissions` to `create_deep_agent` (KTD6): allow root and nested `.env.example`/`.env.sample`/`.env.template`; deny read on `/.env.*` and nested `/**/.env`/`/**/.env.*`/`/**/.git/**`; deny read/write on `/.env`, `/.git`, `/.git/**`. The general-purpose subagent inherits the same permissions.
+4. Update `EXECUTE_DESCRIPTION` (R9 model-facing clause) to keep `"主机"` and `"不是隔离的沙箱"`, add the policy categories, say denials are final tool errors, and tell the model to choose another safe route rather than retry or switch tools to bypass (KTD4).
+5. Update the CLI epilog and README safety section (R9 user-facing clause): the execute policy is shell-only, plus the `.env`/`.git` file-tool guard; best-effort, not a sandbox; remaining file-tool gaps; no config; denial is final.
+6. Add tests that drive `build_agent` with `FakeModel`: execute denial and file permission denial both leave no side effect and the run still returns a final answer; the tool messages have the expected status; repeat through `task`/`general-purpose` subagent.
+7. Keep the pinned system-prompt phrases and existing route/tool tests intact.
 
 **Patterns to follow:**
 
@@ -308,16 +308,16 @@ Implements KD3 (fixed policy) and KD4 (minimal file permission layer) through KT
 
 **Test scenarios:**
 
-- `build_backend` returns `CompositeBackend` whose `default` is `PolicyBackend`; the `/` file route and both artifact routes are present; `build_memory` still accepts it.
+- `build_backend` returns `CompositeBackend` whose `default` is `LocalShellBackend`; the `/` file route and both artifact routes are present; `build_memory` still accepts it.
 - `build_agent` binds `execute`; `permissions` deny `read_file("/.env")`, `read_file("/.env.local")`, `read_file("/.git/config")`, `read_file("/apps/.env")`, `write_file("/.env")`, `write_file("/.git/config")`, and `delete("/")`; allow `read_file("/build/out.txt")`, `delete("/build")`, and `read_file("/.env.example")`. A `write_file("/.env.local")` is not blocked by the permission layer; that remains a documented gap.
-- `build_backend` returns `PolicyCompositeBackend`; root `glob`/`grep` return each path once, and `ls`/`edit` still work through the `/` file route.
+- `build_backend` returns `FileRouteCompositeBackend`; root `glob`/`grep` return each path once, and `ls`/`edit` still work through the `/` file route.
 - Subagent file permission: through `task`, the general-purpose subagent's `read_file("/.env")` is denied.
-- Main agent execute denial: FakeModel calls a chained command that would create a marker and then hits `git push origin main`; the final answer is returned; the recorded tool message has `status="error"` and `artifact is None`; its content contains the policy reason; the marker is absent.
+- Main agent execute denial: FakeModel calls a chained command that would create a marker and then hits `git push origin main`; the final answer is returned; the recorded tool message has `status="error"` and `artifact is None`; its content is the policy reason with no `Error: Invalid parameter.` prefix; the marker is absent.
 - Subagent execute denial: the parent calls `task`; the subagent calls the same blocked command; the subagent's recorded messages contain the tool error; the parent returns a final answer; the marker is absent.
 - Description: contains the model-facing clauses `"主机"`, `"不是隔离的沙箱"`, `"策略"`, and `"不要重试"`; the system prompt still contains `"非交互"` and `"api 密钥"`.
 - CLI help and README: help still contains `"shell"` and a policy sentence; README read-through shows the `.env`/`.git` guard, remaining file-tool gaps, no config, and denial final; existing CLI tests pass.
 - Allowed execute: the existing bridge test still writes and reads files; timeout and environment behavior are unchanged.
-- Full suite: the existing tests plus the new policy/backend/permission tests pass.
+- Full suite: the existing tests plus the new policy/middleware/permission tests pass.
 
 **Verification:** `uv run pytest -q tests/test_agent.py` and the full suite pass; `uv run omn --help` shows the policy sentence without losing `"shell"`.
 
@@ -329,7 +329,7 @@ Implements KD3 (fixed policy) and KD4 (minimal file permission layer) through KT
 |---|---|---|
 | Lint | `uv run ruff check .` | U1, U2, U3 |
 | Policy unit tests | `uv run pytest -q tests/test_policy.py` | U1 |
-| Backend unit tests | `uv run pytest -q tests/test_backend.py` | U2 |
+| Middleware unit tests | `uv run pytest -q tests/test_middleware.py` | U2 |
 | Agent integration | `uv run pytest -q tests/test_agent.py` | U3 |
 | Full suite | `uv run pytest -q` | existing suite (36 at planning time) + new |
 | Branch review | `/ce-code-review` on the branch diff | AGENTS.md P0/P1 gate |

@@ -37,10 +37,6 @@ _CHECK_ERROR_REASON = "策略拒绝：策略检查失败，已拒绝执行；请
 _SECRET_NAME = r"[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIAL)[A-Za-z0-9_]*"
 
 
-class PolicyDenied(ValueError):
-    """Raised when a command is rejected by the local policy."""
-
-
 @dataclass(frozen=True)
 class _Rule:
     pattern: re.Pattern[str]

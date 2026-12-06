@@ -1,34 +1,28 @@
-"""Shell backend that rejects high-risk commands before execution."""
+"""Composite backend that avoids searching the workspace twice."""
 
-from deepagents.backends import CompositeBackend, LocalShellBackend
-from deepagents.backends.protocol import ExecuteResponse, GrepResult
-
-from oh_my_minicode.policy import PolicyDenied, check_command
+from deepagents.backends import CompositeBackend
+from deepagents.backends.protocol import GlobResult, GrepResult
 
 
-class PolicyBackend(LocalShellBackend):
-    """Local shell backend with a best-effort command policy."""
+class FileRouteCompositeBackend(CompositeBackend):
+    """Composite router whose root searches cover the `/` file route once.
 
-    def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
-        reason = check_command(command, self.cwd)
-        if reason:
-            raise PolicyDenied(reason)
-        return super().execute(command, timeout=timeout)
-
-
-class PolicyCompositeBackend(CompositeBackend):
-    """Composite router that avoids searching the file tree twice."""
+    The default backend is shell-capable and the `/` route serves file tools, so
+    `CompositeBackend` would search the same tree through both. Root `glob` and
+    `grep` therefore go to the `/` route only; path-scoped calls keep the normal
+    routing.
+    """
 
     def _file_route(self):
         return self.routes.get("/")
 
-    def glob(self, pattern: str, path: str | None = None):
+    def glob(self, pattern: str, path: str | None = None) -> GlobResult:
         route = self._file_route()
         if route is not None and path in (None, "/"):
             return route.glob(pattern, "/")
         return super().glob(pattern, path)
 
-    async def aglob(self, pattern: str, path: str | None = None):
+    async def aglob(self, pattern: str, path: str | None = None) -> GlobResult:
         route = self._file_route()
         if route is not None and path in (None, "/"):
             return await route.aglob(pattern, "/")
@@ -41,7 +35,7 @@ class PolicyCompositeBackend(CompositeBackend):
         glob: str | None = None,
         *,
         max_count: int | None = None,
-    ):
+    ) -> GrepResult:
         route = self._file_route()
         if route is not None and path in (None, "/"):
             result = route.grep(pattern, "/", glob)
@@ -65,7 +59,7 @@ class PolicyCompositeBackend(CompositeBackend):
         glob: str | None = None,
         *,
         max_count: int | None = None,
-    ):
+    ) -> GrepResult:
         route = self._file_route()
         if route is not None and path in (None, "/"):
             result = await route.agrep(pattern, "/", glob)

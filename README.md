@@ -64,7 +64,7 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `PolicyBackend` 的固定黑名单：破坏性删除、推 main/强推、丢弃未提交修改、读取 `.env`/私钥/环境变量、提权等常见高危命令会被拒绝。拒绝会作为工具错误返回，agent 可以换一种做法或说明限制。
+`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware` 的固定黑名单：破坏性删除、推 main/强推、丢弃未提交修改、读取 `.env`/私钥/环境变量、提权等常见高危命令会被拒绝。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
 
 文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
