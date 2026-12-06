@@ -106,6 +106,24 @@ async def test_app_loads_tree_and_selects(tmp_path: Path, monkeypatch: pytest.Mo
         assert tree.root.children
 
 
+async def test_tree_cursor_tracks_selected_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        cursor = app.query_one("#tree", Tree).cursor_node
+        assert cursor is not None
+        assert getattr(cursor.data, "session_id", None) == "s1"
+
+
 async def test_send_streams_and_finishes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     state_root, _, _ = seed(tmp_path)

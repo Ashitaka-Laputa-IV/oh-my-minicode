@@ -9,7 +9,7 @@ Screen {
 }
 
 #sidebar {
-    width: 36;
+    width: 34;
     min-width: 28;
     background: #080808;
     border-right: solid #141419;
@@ -19,17 +19,15 @@ Screen {
 #filter {
     height: 1;
     margin-top: 1;
-    padding: 0 1;
+    padding: 0;
     border: none;
-    border-left: thick #8b5cf6;
-    background: #141419;
+    background: transparent;
     color: #ffffff;
 }
 
 #filter:focus {
     border: none;
-    border-left: thick #8b5cf6;
-    background: #1a1a20;
+    background: transparent;
     background-tint: transparent;
 }
 
@@ -44,7 +42,8 @@ Screen {
 
 #toolbar {
     height: auto;
-    margin: 1 0;
+    margin: 1 0 0 0;
+    border-bottom: solid #141419;
 }
 
 .toolbar-row {
@@ -78,6 +77,13 @@ Screen {
     color: #444444;
 }
 
+#tree-title {
+    height: 1;
+    margin-top: 1;
+    color: #5f5f68;
+    text-style: bold;
+}
+
 #tree {
     height: 1fr;
     padding: 0;
@@ -97,8 +103,7 @@ Screen {
 #tree > .tree--cursor,
 #tree:focus > .tree--cursor {
     background: #1d1733;
-    color: #ffffff;
-    text-style: none;
+    text-style: bold;
 }
 
 #tree > .tree--highlight-line {
@@ -161,9 +166,20 @@ Screen {
 #composer {
     height: auto;
     margin-top: 1;
-    padding: 0 1;
-    border-left: thick #8b5cf6;
     background: #141419;
+}
+
+/* Composer body is three task rows plus two action rows. */
+#composer-accent {
+    width: 1;
+    height: 5;
+    background: #8b5cf6;
+}
+
+#composer-body {
+    width: 1fr;
+    height: auto;
+    padding: 0 1;
 }
 
 #task {

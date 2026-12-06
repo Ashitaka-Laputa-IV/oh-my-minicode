@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -69,9 +70,6 @@ OPENCODE_THEME = Theme(
         "primary-muted": "#2b2147",
     },
 )
-PROJECT_COLORS = ("#8b5cf6", "#7699fe", "#9ee77a", "#ecb081", "#ef6c6c")
-
-
 @dataclass(frozen=True)
 class ProjectRef:
     project_id: str
@@ -139,6 +137,7 @@ class OmnTuiApp(App):
                     with Horizontal(classes="toolbar-row"):
                         yield Button("Args", id="edit-args")
                         yield Button("Delete", id="delete")
+                yield Static("PROJECTS", id="tree-title", markup=False)
                 tree = Tree("sessions", id="tree")
                 tree.show_root = False
                 tree.show_guides = False
@@ -227,16 +226,15 @@ class OmnTuiApp(App):
             return None
         return project, session
 
+    def _tree_width(self) -> int:
+        width = self.query_one("#tree").content_size.width
+        return width or 31
+
     def _project_label(self, project: Project) -> Text:
         label = self._labels.get(project.id, Path(project.path).name or project.path)
-        index = next(
-            (index for index, item in enumerate(self.state.projects) if item.id == project.id),
-            0,
-        )
-        color = PROJECT_COLORS[index % len(PROJECT_COLORS)]
         text = Text.assemble(
-            Text(label, style="bold #ffffff"),
-            Text(f"  {len(project.sessions)}", style=f"bold {color}"),
+            Text(label, style="bold #f2f2f5"),
+            Text(f"  · {len(project.sessions)}", style="#606060"),
         )
         running = sum(
             1
@@ -244,9 +242,10 @@ class OmnTuiApp(App):
             if self._status.get(self._key(project.id, session.id)) in {"starting", "running", "canceling"}
         )
         if running:
-            text.append(Text(f" ●{running}", style="#7699fe"))
+            text.append(Text(f"  ●{running}", style="#7699fe"))
         if project.id in self._missing:
-            text.append(Text(" !", style="#f5a742"))
+            text.append(Text("  !", style="#f5a742"))
+        text.append(" " * max(0, self._tree_width() - 2 - cell_len(text.plain)))
         return text
 
     def _session_label(self, project: Project, session: Session) -> Text:
@@ -254,10 +253,11 @@ class OmnTuiApp(App):
         marker = "●" if status != "idle" else "○"
         text = Text.assemble(
             Text(f"{marker} ", style=STATUS_COLORS.get(status, "#606060")),
-            Text(session.name, style="#d0d0d0"),
+            Text(session.name, style="#f2f2f5"),
         )
         if self._key(project.id, session.id) in self._stale:
             text.append(Text(" !", style="#f5a742"))
+        text.append(" " * max(0, self._tree_width() - 4 - cell_len(text.plain)))
         return text
 
     def _rebuild_tree(self) -> None:
@@ -297,6 +297,7 @@ class OmnTuiApp(App):
         if query and not self._session_nodes:
             tree.root.add_leaf(Text("No matches", style="dim"))
         tree.root.expand()
+        _ = tree.last_line  # Build node lines before move_cursor reads node._line.
         if self._project_context and self.selected_project_id:
             node = self._project_nodes.get(self.selected_project_id)
             if node is not None:

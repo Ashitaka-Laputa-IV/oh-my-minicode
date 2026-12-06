@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -43,8 +44,6 @@ class SessionPane(Vertical):
     def __init__(self) -> None:
         super().__init__(id="pane")
         self._header_title = ""
-        self._header_status = "idle"
-        self._header_has_status = False
 
     def compose(self) -> ComposeResult:
         yield Static("Select a session", id="session-header", markup=False)
@@ -58,11 +57,13 @@ class SessionPane(Vertical):
             wrap=True,
             min_width=1,
         )
-        with Vertical(id="composer"):
-            yield TaskInput()
-            with Horizontal(id="composer-actions"):
-                yield Button("Send", id="send", variant="primary")
-                yield Button("Cancel", id="cancel", variant="error")
+        with Horizontal(id="composer"):
+            yield Static("", id="composer-accent")
+            with Vertical(id="composer-body"):
+                yield TaskInput()
+                with Horizontal(id="composer-actions"):
+                    yield Button("Send", id="send", variant="primary")
+                    yield Button("Cancel", id="cancel", variant="error")
         with Horizontal(id="footer"):
             yield Static("", id="footer-path", markup=False)
             yield Static("", id="status", markup=False)
@@ -87,38 +88,35 @@ class SessionPane(Vertical):
     def log(self) -> RichLog:
         return self.query_one("#log", RichLog)
 
-    def set_header(self, title: str, *, path: str = "", status: str | None = None) -> None:
+    def set_header(self, title: str, *, path: str = "") -> None:
         self._header_title = title
-        self._header_has_status = status is not None
-        self._header_status = status or "idle"
-        self._refresh_header()
+        self.query_one("#session-header", Static).update(
+            Text(title, style="bold #f2f2f5")
+        )
+        self.query_one("#footer-path", Static).update(self._short_path(path))
+
+    def _short_path(self, path: str) -> str:
         home = str(Path.home()).replace("\\", "/")
         shown = path.replace("\\", "/")
-        if shown == home or shown.startswith(home + "/"):
-            shown = "~" + shown[len(home):]
-        self.query_one("#footer-path", Static).update(shown)
-
-    def _refresh_header(self) -> None:
-        header = Text(self._header_title, style="bold #ffffff")
-        if self._header_has_status:
-            header.append("  ")
-            header.append(
-                f"● {self._header_status}",
-                style=STATUS_COLORS.get(self._header_status, MUTED),
-            )
-        self.query_one("#session-header", Static).update(header)
+        if shown == home:
+            return "~"
+        if shown.startswith(home + "/"):
+            tail = shown[len(home) + 1 :]
+            parts = [part for part in tail.split("/") if part]
+            return "~/" + (parts[-1] if len(parts) <= 1 else "…/" + parts[-1])
+        parts = [part for part in shown.split("/") if part]
+        if len(parts) > 2:
+            return "…/" + parts[-1]
+        return shown
 
     def set_session(self, project: Project, session: Session, path: str, status: str) -> None:
-        self.set_header(session.name, path=path, status=status)
+        self.set_header(session.name, path=path)
         self.set_status(status)
 
     def set_status(self, status: str) -> None:
-        self._header_status = status
         self.query_one("#status", Static).update(
             Text(f"● {status}", style=STATUS_COLORS.get(status, MUTED))
         )
-        if self._header_has_status:
-            self._refresh_header()
 
     def set_warning(self, message: str, show_confirm: bool = False) -> None:
         warning = self.query_one("#warning", Static)
@@ -145,9 +143,12 @@ class SessionPane(Vertical):
             if self.log.lines:
                 self.log.write("")
             task = text[1:].strip()
+            width = self.log.content_size.width or max(1, self.app.size.width - 40)
+            pad = max(0, width - 4 - cell_len(task))
             content = Text.assemble(
                 ("▌ ", ACCENT),
-                (f" {task} ", f"bold #ffffff on {SURFACE}"),
+                (f" {task}", f"bold #ffffff on {SURFACE}"),
+                (" " * pad, f"on {SURFACE}"),
             )
         elif kind == "meta" and text.startswith("■"):
             result, _, detail = text[2:].partition(" ")
