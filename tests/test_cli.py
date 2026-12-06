@@ -196,7 +196,16 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
 
     text = capsys.readouterr().out
     assert exc.value.code == 0
-    for expected in ("--task", "--path", "--session", "--trace", "OPENCODE_GO_API_KEY", ".omn/", "shell"):
+    for expected in (
+        "--task",
+        "--path",
+        "--session",
+        "--trace",
+        "OPENCODE_GO_API_KEY",
+        ".omn/",
+        "shell",
+        "策略",
+    ):
         assert expected in text
 
 

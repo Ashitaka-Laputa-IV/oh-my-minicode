@@ -11,14 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import (
+    FilesystemPermission,
     HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
     register_harness_profile,
 )
-from deepagents.backends import CompositeBackend, LocalShellBackend, StateBackend
+from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
+
+from oh_my_minicode.backend import PolicyBackend
 
 DEFAULT_MODEL = "hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
@@ -30,6 +33,10 @@ MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 EXECUTE_DESCRIPTION = (
     "在主机上执行 shell 命令，工作目录为工作区根目录。"
     "这不是隔离的沙箱：命令以调用者的权限运行。"
+    "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
+    "读取密钥/环境变量、提权等会被拒绝。"
+    "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
+    "换一种安全的做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
 )
 
@@ -57,8 +64,12 @@ def build_model(api_key: str, session: str | None) -> ChatOpenAI:
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
-        default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
+        default=PolicyBackend(root_dir=resolved_path, inherit_env=True),
         routes={
+            # Filesystem permissions reject execution-capable defaults unless
+            # every permission path is route-scoped; keep file tools on a
+            # non-execution backend and execute on the policy default.
+            "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             "/large_tool_results/": StateBackend(),
             "/conversation_history/": StateBackend(),
         },
@@ -112,6 +123,23 @@ def build_agent(
         model=model,
         system_prompt=system_prompt,
         backend=backend,
+        permissions=[
+            FilesystemPermission(
+                operations=["read", "write"],
+                paths=["/.env.example", "/.env.sample", "/.env.template"],
+                mode="allow",
+            ),
+            FilesystemPermission(
+                operations=["read"],
+                paths=["/.env.*"],
+                mode="deny",
+            ),
+            FilesystemPermission(
+                operations=["read", "write"],
+                paths=["/.env", "/.git", "/.git/**"],
+                mode="deny",
+            ),
+        ],
         middleware=[memory],
         subagents=[
             {

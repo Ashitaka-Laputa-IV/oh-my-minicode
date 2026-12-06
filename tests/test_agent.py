@@ -23,6 +23,7 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
+from oh_my_minicode.backend import PolicyBackend
 
 
 class FakeModel(BaseChatModel):
@@ -142,6 +143,8 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
     description = _tool_description(execute).lower()
     assert "主机" in description
     assert "不是隔离的沙箱" in description
+    assert "策略" in description
+    assert "不要重试" in description
 
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
@@ -503,3 +506,129 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
     assert "非交互" in subagent_system
+
+
+def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
+    return [
+        message
+        for messages in fake.seen_messages
+        for message in messages
+        if isinstance(message, ToolMessage) and message.name == name
+    ]
+
+
+def test_build_backend_uses_policy_backend(tmp_path: Path):
+    backend = build_backend(tmp_path)
+
+    assert isinstance(backend.default, PolicyBackend)
+    assert "/" in backend.routes
+    assert "/large_tool_results/" in backend.routes
+    assert "/conversation_history/" in backend.routes
+
+
+def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
+    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/.env"}, "c1"),
+            _tool_call("delete", {"file_path": "/"}, "c2"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "files")
+
+    assert final == "done"
+    assert "permission denied" in progress.lower()
+    assert tmp_path.exists()
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "SECRET=1"
+
+
+def test_file_permissions_allow_build_and_example(tmp_path: Path):
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "out.txt").write_text("BUILD-OK", encoding="utf-8")
+    (tmp_path / ".env.example").write_text("EXAMPLE=1", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/build/out.txt"}, "c1"),
+            _tool_call("read_file", {"file_path": "/.env.example"}, "c2"),
+            _tool_call("delete", {"file_path": "/build"}, "c3"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "files")
+
+    assert final == "done"
+    assert "BUILD-OK" in progress
+    assert "EXAMPLE=1" in progress
+    assert not (tmp_path / "build").exists()
+
+
+def test_subagent_inherits_file_permissions(tmp_path: Path):
+    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _tool_call("read_file", {"file_path": "/.env"}, "c2"),
+            _final("subdone"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    read_results = _tool_messages(fake, "read_file")
+    assert any("permission denied" in message.content.lower() for message in read_results)
+
+
+def test_main_agent_execute_denial_is_a_tool_error(tmp_path: Path):
+    marker = tmp_path / "marker"
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "execute",
+                {"command": f"echo x > {marker} && git push origin main"},
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "deny")
+
+    assert final == "done"
+    assert not marker.exists()
+    assert "策略拒绝" in progress
+    execute_results = _tool_messages(fake, "execute")
+    assert execute_results
+    assert execute_results[-1].status == "error"
+    assert execute_results[-1].artifact is None
+    assert "策略拒绝" in execute_results[-1].content
+
+
+def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
+    marker = tmp_path / "marker"
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _tool_call(
+                "execute",
+                {"command": f"echo x > {marker} && git push origin main"},
+                "c2",
+            ),
+            _final("subdone"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    assert not marker.exists()
+    execute_results = _tool_messages(fake, "execute")
+    assert execute_results
+    assert execute_results[-1].status == "error"
+    assert execute_results[-1].artifact is None
+    assert "策略拒绝" in execute_results[-1].content
