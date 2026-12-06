@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from deepagents.backends import LocalShellBackend
+from deepagents.backends import CompositeBackend, LocalShellBackend
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -24,7 +24,6 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
-from oh_my_minicode.backend import FileRouteCompositeBackend
 
 
 class FakeModel(BaseChatModel):
@@ -158,6 +157,7 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
     assert "非交互" in system
     assert "/src/app.py" in system
     assert "宿主绝对路径" in system
+    assert "glob`/`grep" in system or ("glob" in system and "不能省略" in system)
     assert "api 密钥" in system.lower()
     assert platform.system() in system or sys.platform in system
     assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
@@ -518,10 +518,10 @@ def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
     ]
 
 
-def test_build_backend_uses_policy_backend(tmp_path: Path):
+def test_build_backend_uses_composite_backend(tmp_path: Path):
     backend = build_backend(tmp_path)
 
-    assert isinstance(backend, FileRouteCompositeBackend)
+    assert type(backend) is CompositeBackend
     assert isinstance(backend.default, LocalShellBackend)
     assert "/" in backend.routes
     assert "/large_tool_results/" in backend.routes
@@ -533,15 +533,13 @@ def test_file_route_supports_non_read_tools(tmp_path: Path):
     (tmp_path / "app2.py").write_text("SENTINEL", encoding="utf-8")
     backend = build_backend(tmp_path)
 
-    glob_paths = [match["path"] for match in backend.glob("**/*.py").matches or []]
+    glob_paths = [match["path"] for match in backend.glob("**/*.py", "/").matches or []]
     grep_paths = [match["path"] for match in backend.grep("SENTINEL", path="/").matches or []]
-    pathless_paths = [match["path"] for match in backend.grep("SENTINEL").matches or []]
-    limited = backend.grep("SENTINEL", max_count=1)
+    limited = backend.grep("SENTINEL", path="/", max_count=1)
     ls_paths = [entry["path"] for entry in backend.ls("/").entries or []]
 
     assert set(glob_paths) == {"/app.py", "/app2.py"}
     assert set(grep_paths) == {"/app.py", "/app2.py"}
-    assert set(pathless_paths) == {"/app.py", "/app2.py"}
     assert len(limited.matches or []) == 1
     assert limited.truncated is True
     assert "/app.py" in ls_paths

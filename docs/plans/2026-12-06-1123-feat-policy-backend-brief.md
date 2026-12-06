@@ -6,7 +6,7 @@
 
 ## 命名
 
-按你的意见拆开：`policy.py` 放规则和 matcher，`middleware.py` 放 `ShellPolicyMiddleware`，`backend.py` 只留 `FileRouteCompositeBackend`。策略放在中间件，和官方 Deep Agents Code 的 `ShellAllowListMiddleware` 同一个形状。
+按你的意见拆开：`policy.py` 放规则和 matcher，`middleware.py` 放 `ShellPolicyMiddleware`，`backend.py` 删除，直接用普通 `CompositeBackend`。策略放在中间件，和官方 Deep Agents Code 的 `ShellAllowListMiddleware` 同一个形状。
 
 ## 一句话
 
@@ -15,14 +15,14 @@
 ## 会不会被其他中间件绕过
 
 - `execute` 走 `LocalShellBackend` default；主 agent 和显式 `general-purpose` 子代理各挂一个 `ShellPolicyMiddleware`，所以子代理也经过同一检查。
-- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。`FileRouteCompositeBackend` 在根 `glob`/`grep` 时只查一次，避免重复结果。`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")`、`read_file("/apps/.env")`、`write_file("/.env")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
+- 文件工具走 `/` 的 `FilesystemBackend` route，不走 execute。deepagents 0.7.44 的 `FilesystemMiddleware` 不允许 permissions 和 execution-capable default 直接共存，除非所有 permission path 都在 route 下；所以文件工具单独走 `/` route，execute 留在 default。系统提示要求 `glob`/`grep` 必须显式传 `path`（根目录写 `/`），避免不带路径时搜两遍；`read_file("/.env")`、`read_file("/.env.local")`、`read_file("/.git/config")`、`read_file("/apps/.env")`、`write_file("/.env")` 和 `delete("/")` 会被拒；`read_file("/build/out.txt")`、`delete("/build")`、`read_file("/.env.example")` 放行（deepagents 0.7.44 实测）。`write_file("/.env.local")` 仍可，脚本写入再执行仍可能，这部分靠 sandbox 才能真隔离。
 
 ## 改哪里
 
 - 新增 `src/oh_my_minicode/policy.py`：dcode 风格 allow-list 和少量 git/秘密补充规则。
 - 新增 `src/oh_my_minicode/middleware.py`：`ShellPolicyMiddleware(AgentMiddleware)`。
-- 新增 `src/oh_my_minicode/backend.py`：`FileRouteCompositeBackend`。
-- `build_backend` 默认 backend 换成 `LocalShellBackend`，加 `/` 的 `FilesystemBackend` 文件 route；`build_agent` 加 `permissions` 和中间件；memory 不动。
+- 删除 `src/oh_my_minicode/backend.py`，直接用普通 `CompositeBackend`。
+- `build_backend` 默认 backend 换成 `LocalShellBackend`，加 `/` 的 `FilesystemBackend` 文件 route；`build_agent` 加 `permissions`、中间件和“显式传 path”的系统提示；memory 不动。
 - 更新 execute 描述、CLI help、README；加 `tests/test_policy.py`、`tests/test_middleware.py`，补 `tests/test_agent.py`。
 
 ## 拦什么
@@ -56,7 +56,7 @@
 
 ## 你的决定
 
-- 拆分 `policy.py` / `backend.py`：已按“对，这样分开”更新。
+- 拆分 `policy.py` / `middleware.py`：已按“对，这样分开”更新。
 - `FilesystemPermission`：已加 `/.env.*` 读拒绝，以及 `/.env`、`/.git`、`/.git/**` 读写拒绝。`/.env.*` 写/删仍是已知缺口。
 - git working-tree discards：已加进计划。
 - 宽密钥规则：按“拒绝”理解为保留一律拒绝；如果你是想收窄，告诉我。

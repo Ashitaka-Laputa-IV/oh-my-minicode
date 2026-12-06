@@ -26,7 +26,6 @@ from deepagents.backends import (
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from oh_my_minicode.backend import FileRouteCompositeBackend
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
 DEFAULT_MODEL = "hy4-flash"
@@ -69,7 +68,7 @@ def build_model(api_key: str, session: str | None) -> ChatOpenAI:
 
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
-    return FileRouteCompositeBackend(
+    return CompositeBackend(
         default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
         routes={
             # permissions 不允许和可执行 default 共存，除非所有 permission
@@ -102,6 +101,7 @@ def build_system_prompt(resolved_path: Path) -> str:
         - 只接受以 `/` 开头的虚拟工作区路径。
         - 例如 `/src/app.py` 表示 {resolved_path / 'src' / 'app.py'}。
         - 不要把 `C:\\Users\\...` 这类宿主绝对路径传给文件工具；它们会被拒绝。
+        - 调用文件工具时必须显式给出路径：`ls`/`read_file` 给完整路径，`glob`/`grep` 的 `path` 不能省略，根目录写 `/`；不要依赖默认值。
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
         命令是非交互式的。不要等待 stdin、提问或请求批准。
