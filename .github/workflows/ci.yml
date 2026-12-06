@@ -15,4 +15,4 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run ruff check .
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov=oh_my_minicode --cov-report=term-missing

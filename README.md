@@ -129,6 +129,8 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 ```bash
 uv run ruff check .
-uv run pytest -q
+uv run pytest -q --cov=oh_my_minicode --cov-report=term-missing
 uv sync --frozen
 ```
+
+覆盖率下限 90%，配置在 `pyproject.toml`；新增代码自带测试，不要靠降低下限过 CI。

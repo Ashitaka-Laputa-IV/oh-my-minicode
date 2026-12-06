@@ -20,7 +20,7 @@
 
 ## 开 PR 前
 1. `uv run ruff check .`
-2. `uv run pytest -q`
+2. `uv run pytest -q --cov=oh_my_minicode --cov-report=term-missing`；覆盖率下限 90%，配置在 `pyproject.toml`，不要靠降低下限过 CI。
 3. 对分支 diff 跑一次 `/ce-code-review`：
    - 修 P0/P1，再跑一轮确认，最多两轮。
    - 没有 P0/P1 就开 PR。
