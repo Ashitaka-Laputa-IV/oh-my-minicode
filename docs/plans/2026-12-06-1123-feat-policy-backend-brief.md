@@ -10,7 +10,7 @@
 
 ## 一句话
 
-在 `execute` 进 shell 前用 `wrap_tool_call` 跑固定黑名单，拦破坏性删除、推 main/强推、丢弃未提交修改、读密钥、提权；文件工具走独立的 `/` `FilesystemBackend` route，再用 `FilesystemPermission` 挡住 `/.env`、`/.env.*`、`.git` 的直接读取和根目录删除。拒绝变成 `ToolMessage(status="error")`，任务继续，其他行为不变。
+在 `execute` 进 shell 前用 `wrap_tool_call` 跑 allow-list + `seatbelt-guard`，拦破坏性删除、推 main/强推、丢弃未提交修改、读密钥、提权；文件工具走独立的 `/` `FilesystemBackend` route，再用 `FilesystemPermission` 挡住 `/.env`、`/.env.*`、`.git` 的直接读取和根目录删除。拒绝变成 `ToolMessage(status="error")`，任务继续，其他行为不变。
 
 ## 会不会被其他中间件绕过
 
@@ -19,7 +19,7 @@
 
 ## 改哪里
 
-- 新增 `src/oh_my_minicode/policy.py`：规则和 matcher。
+- 新增 `src/oh_my_minicode/policy.py`：allow-list、seatbelt 封装和补充规则。
 - 新增 `src/oh_my_minicode/middleware.py`：`ShellPolicyMiddleware(AgentMiddleware)`。
 - 新增 `src/oh_my_minicode/backend.py`：`FileRouteCompositeBackend`。
 - `build_backend` 默认 backend 换成 `LocalShellBackend`，加 `/` 的 `FilesystemBackend` 文件 route；`build_agent` 加 `permissions` 和中间件；memory 不动。
@@ -27,7 +27,9 @@
 
 ## 拦什么
 
-- 删除：`rm`、`rd`/`rmdir`、`del`、`Remove-Item` 的递归加强制形式（含 `del -r` 这种别名写法）；目标按有效工作目录解析后是根、家目录、工作区根/祖先/工作区外、通配路径、`.git`。`cd <工作区外> && rm -rf child`、子 shell `(cd ... && rm -rf .)`、`Push-Location` 链也会被拒；`rm -rf build` 放行。
+- 命令名必须在 `_ALLOWED_COMMANDS` 里；不在列表的命令直接拒绝，所以 `sudo`、磁盘/关机、`del`/`Remove-Item`、`printenv`/`set`、`bash -c` 由 allow-list 兜住。
+- `seatbelt-guard` 解析管道、compound command、`cd`、删除目标、秘密路径和丢弃修改；`git push` main/强推、`git config/remote` dump、`gh pr merge`、`GIT_DIR` 和 Windows 秘密路径用少量补充规则。
+- 删除：`rm -rf build` 这类工作区相对子目录放行；`rm -rf /`、`..`、`.git`、工作区外路径和绝对工作区删除会被保守拒绝。Windows 的 `del`/`Remove-Item` 不在允许列表，用文件工具删除。
 - git 远端：`gh pr merge`、推 main/master、`--force`/`-f`/短选项簇含 `f`/`+refspec`、`--all`/`--mirror`/`--branches`；`-C`、`--git-dir`/`--work-tree`/`--exec-path`、当前分支和 `cd` 后的目录都解析，`-o` 等选项的值不算 refspec；同一命令里先 `checkout`/`switch` 再裸 push、或设置 `GIT_DIR`/`GIT_WORK_TREE` 时保守拒绝；`git config --list`/`git remote -v` 视为泄漏 `.git/config`。`git stash push` 不算 push；功能分支的 `--force-with-lease` 放行。
 - git 工作区：`git reset --hard`、`git clean -f`/`-fd`/`-fdx`、`git checkout -- .`/`-- ./`/`-- *`/`HEAD -- .`/`-f`/`-qf`、`git restore .`/`:/`/`./`/`*`/`./*`/`**`/`:`、`git switch -f`/`--force`/`--discard-changes`/`-qf` 拒绝；`git stash`、`git stash push`、`git restore --staged .`、`git clean -nd`、`git switch -c feat/x`、`git commit` 放行。
 - 密钥：`.env`（完整模板名除外；`.env.example.bak` 仍拒绝）、`*.pem`、SSH/AWS/gh-apps、`.git`/`.git/config`、`token.js`、`gh auth token`、裸 `env`/`printenv`/`set`、`env -i`/`env -0`/`env FOO=bar > out`/`set 2>&1`、任意 KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL 变量的 `printenv`/`$...`/`${...}`/`%...%`/`$env:...`/`Env:` 形式。带选项的 `env`/`command`/`nohup`/`time` 和 `timeout`/`nice`/`exec`/`setsid`/`stdbuf`/`xargs` 包装保守拒绝。宽规则按你的“拒绝”保留。

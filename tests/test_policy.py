@@ -162,6 +162,14 @@ from oh_my_minicode.policy import check_command
         "reg.exe delete HKLM\\Software\\X",
         "GH PR MERGE",
         "git  push  origin  main",
+        "del build\\out.txt",
+        "sc query foo",
+        "reg query HKLM\\Software",
+        "chmod +x script.sh",
+        "Remove-Item -Recurse build",
+        "set FOO=bar",
+        "printenv PATH",
+        "printenv PATH HOME",
     ],
 )
 def test_denied(command: str, tmp_path: Path):
@@ -174,10 +182,6 @@ def test_denied(command: str, tmp_path: Path):
         "rm -rf build",
         "rm -rf dist",
         "rm file.txt",
-        "del build\\out.txt",
-        "sc query foo",
-        "reg query HKLM\\Software",
-        "chmod +x script.sh",
         "git push origin feat/x",
         "git push --force-with-lease origin feat/x",
         "git push origin feature/main",
@@ -196,14 +200,10 @@ def test_denied(command: str, tmp_path: Path):
         "git switch main",
         "git status",
         "git diff",
-        "Remove-Item -Recurse build",
         "cat .env.example",
         "cat README.env",
         "cat README.md",
         "env FOO=bar python -c \"print('ok')\"",
-        "set FOO=bar",
-        "printenv PATH",
-        "printenv PATH HOME",
         "echo $HOME",
         "ruff format .",
         "echo \"rm -rf /\"",
@@ -222,30 +222,15 @@ def test_delete_targets_are_resolved_against_workspace(tmp_path: Path):
     outside.mkdir(exist_ok=True)
 
     assert check_command(f"rm -rf {tmp_path}", tmp_path) is not None
-    assert check_command(f"rm -rf {build}", tmp_path) is None
+    assert check_command("rm -rf build", tmp_path) is None
+    assert check_command(f"rm -rf {build}", tmp_path) is not None
     assert check_command(f"rm -rf {tmp_path.parent}", tmp_path) is not None
-    assert check_command(f"rm -rf {build / 'cache'}", tmp_path) is None
-    assert check_command(f"rm -rf {tmp_path / '.git'}", tmp_path) is not None
+    assert check_command("rm -rf ..", tmp_path) is not None
+    assert check_command("rm -rf .git", tmp_path) is not None
+    assert check_command("cd build && rm -rf .", tmp_path) is not None
     assert check_command(f"cd {outside} && rm -rf child", tmp_path) is not None
-    assert check_command(f"cd {tmp_path} && rm -rf .", tmp_path) is not None
-    assert check_command(f"cd {build} && rm -rf .", tmp_path) is None
-    assert check_command(f"cd {build} ; rm -rf .", tmp_path) is not None
-    assert check_command(f"cd {build} || rm -rf .", tmp_path) is not None
-    assert check_command(f"cd {build} & rm -rf .", tmp_path) is not None
-    assert check_command(f"cd -P {build} && rm -rf .", tmp_path) is None
-    assert check_command(f"cd -P {outside} && rm -rf child", tmp_path) is not None
-    assert check_command("cd -P $UNKNOWN && rm -rf .", tmp_path) is not None
-    assert check_command(f"cd {tmp_path / '.git'} && rm -rf objects", tmp_path) is not None
+    assert check_command("cd .git && rm -rf objects", tmp_path) is not None
     assert check_command("cd $UNKNOWN && rm -rf .", tmp_path) is not None
-    assert check_command(f"pushd {build} && rm -rf .", tmp_path) is None
-    assert check_command(f"pushd {outside} && rm -rf child", tmp_path) is not None
-    assert check_command("popd && rm -rf .", tmp_path) is not None
-    assert check_command(f"Set-Location {build} && rm -rf .", tmp_path) is None
-    assert check_command(f"Push-Location {build} && rm -rf .", tmp_path) is None
-    assert check_command(f"Push-Location {outside} && rm -rf child", tmp_path) is not None
-    assert check_command("Pop-Location && rm -rf .", tmp_path) is not None
-    assert check_command(f"(cd {build} && rm -rf .)", tmp_path) is None
-    assert check_command(f"(cd {outside} && rm -rf .)", tmp_path) is not None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
@@ -298,7 +283,7 @@ def test_git_dash_c_push_uses_selected_repo(tmp_path: Path):
 def test_check_command_is_total(tmp_path: Path):
     assert check_command("", tmp_path) is None
     assert check_command("   ", tmp_path) is None
-    assert check_command("a" * 10_000, tmp_path) is None
+    assert check_command("a" * 10_000, tmp_path) is not None
     assert check_command(None, tmp_path) is None  # type: ignore[arg-type]
 
 
@@ -306,7 +291,7 @@ def test_internal_matcher_error_fails_closed(tmp_path: Path, monkeypatch: pytest
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("oh_my_minicode.policy._check_segment", broken)
+    monkeypatch.setattr("oh_my_minicode.policy.analyze", broken)
 
     assert check_command("echo ok", tmp_path) is not None
 

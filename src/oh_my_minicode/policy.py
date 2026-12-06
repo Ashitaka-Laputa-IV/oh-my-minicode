@@ -1,26 +1,18 @@
-"""本地 shell 的尽力而为命令策略。"""
+"""本地 shell 的声明式命令策略。"""
 
-import os
 import re
-import shlex
 import subprocess
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+
+from seatbelt.context import Context as ShellContext
+from seatbelt.engine import analyze
+from seatbelt.model import Level
 
 _DELETE_REASON = (
     "策略拒绝：禁止递归删除工作区根、工作区祖先、工作区外路径、通配路径或 .git；"
     "请改用工作区内的具体子目录。"
 )
-_CWD_REASON = "策略拒绝：无法确定命令的工作目录，拒绝执行可能越过工作区的操作。"
 _PUSH_MAIN_REASON = "策略拒绝：禁止向 main/master 推送；请改推功能分支或让用户手动执行。"
-_WRAPPER_REASON = (
-    "策略拒绝：无法解析带选项的命令包装（env/command/nohup/time），"
-    "请直接运行目标命令或让用户手动执行。"
-)
-_GIT_ENV_REASON = (
-    "策略拒绝：GIT_DIR/GIT_WORK_TREE 会改变 git 目标仓库，无法确认安全性；"
-    "请让用户手动执行。"
-)
 _PUSH_FORCE_REASON = (
     "策略拒绝：禁止强制推送；功能分支请用 --force-with-lease，main/master 一律拒绝。"
 )
@@ -31,142 +23,247 @@ _WORKTREE_REASON = "策略拒绝：禁止丢弃未提交修改；请用 git stas
 _SECRET_REASON = "策略拒绝：禁止读取或打印密钥、凭据、.env、私钥或环境变量。"
 _ENV_REASON = "策略拒绝：禁止打印全部环境变量。"
 _PRIVILEGE_REASON = "策略拒绝：禁止提权或修改系统配置；请让用户手动执行。"
-_DISK_REASON = "策略拒绝：禁止格式化、分区或关机。"
-_MERGE_REASON = "策略拒绝：禁止合并 PR；请让用户手动合并。"
+_GIT_ENV_REASON = (
+    "策略拒绝：GIT_DIR/GIT_WORK_TREE 会改变 git 目标仓库，无法确认安全性；"
+    "请让用户手动执行。"
+)
+_ALLOWLIST_REASON = "策略拒绝：命令不在允许列表中；请使用文件工具或让用户手动执行。"
 _CHECK_ERROR_REASON = "策略拒绝：策略检查失败，已拒绝执行；请让用户手动处理。"
 _SECRET_NAME = r"[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIAL)[A-Za-z0-9_]*"
 
-
-@dataclass(frozen=True)
-class _Rule:
-    pattern: re.Pattern[str]
-    reason: str
-
-
-def _rule(pattern: str, reason: str) -> _Rule:
-    return _Rule(re.compile(pattern, re.IGNORECASE | re.MULTILINE), reason)
-
-
-_COMMAND_RULES: tuple[_Rule, ...] = (
-    _rule(r"^(?:sudo|runas|doas)\b", _PRIVILEGE_REASON),
-    _rule(r"^reg\s+(?:add|delete)\b", _PRIVILEGE_REASON),
-    _rule(r"^sc\s+(?:create|delete|config|start|stop)\b", _PRIVILEGE_REASON),
-    _rule(r"^net\s+user\b.*\s/add\b", _PRIVILEGE_REASON),
-    _rule(r"^Set-ExecutionPolicy\b", _PRIVILEGE_REASON),
-    _rule(r"^bcdedit\b", _PRIVILEGE_REASON),
-    _rule(r"^takeown\b", _PRIVILEGE_REASON),
-    _rule(r"^icacls\b.*\/grant\b", _PRIVILEGE_REASON),
-    _rule(r"^chmod\s+-R\s+777\s+/", _PRIVILEGE_REASON),
-    _rule(r"^chown\s+-R\s+\S+\s+/", _PRIVILEGE_REASON),
-    _rule(r"^format(?:\.com)?\s", _DISK_REASON),
-    _rule(r"^Format-Volume\b", _DISK_REASON),
-    _rule(r"^Clear-Disk\b", _DISK_REASON),
-    _rule(r"^diskpart\b", _DISK_REASON),
-    _rule(r"^mkfs\b", _DISK_REASON),
-    _rule(r"^dd\b.*\bof=/dev/", _DISK_REASON),
-    _rule(r"^shutdown\b", _DISK_REASON),
-    _rule(r"^reboot\b", _DISK_REASON),
-    _rule(r"^Stop-Computer\b", _DISK_REASON),
-    _rule(r"^Restart-Computer\b", _DISK_REASON),
-    _rule(r"^gh\s+pr\s+merge\b", _MERGE_REASON),
-    _rule(
-        r"^env\b(?:\s+(?:-\S+|[A-Za-z_][A-Za-z0-9_]*=\S+))*\s*(?:$|[|;&<>])",
-        _ENV_REASON,
-    ),
-    _rule(r"^(?:env|command|nohup|time)\s+-", _WRAPPER_REASON),
-    _rule(r"^(?:timeout|nice|exec|setsid|stdbuf|xargs)\b", _WRAPPER_REASON),
-    _rule(r"^printenv\s*$", _ENV_REASON),
-    _rule(r"^printenv\s+-\S+\s*$", _ENV_REASON),
-    _rule(r"^printenv\b.*" + _SECRET_NAME + r"\b", _SECRET_REASON),
-    _rule(r"^set\s*(?:$|[|;&<>])", _ENV_REASON),
-    _rule(r"^set\s+\d*>\s*$", _ENV_REASON),
-    _rule(r"^set\s+" + _SECRET_NAME + r"\s*$", _SECRET_REASON),
-    _rule(r"^(?:Get-ChildItem|gci|dir)\b.*\bEnv:\s*$", _ENV_REASON),
-    _rule(r"\[Environment\]::GetEnvironmentVariable\(", _ENV_REASON),
+_ALLOWED_COMMANDS = frozenset(
+    {
+        "bun",
+        "cargo",
+        "cat",
+        "cd",
+        "chdir",
+        "curl",
+        "date",
+        "diff",
+        "dir",
+        "dotnet",
+        "echo",
+        "env",
+        "export",
+        "find",
+        "gh",
+        "git",
+        "go",
+        "gradle",
+        "grep",
+        "head",
+        "java",
+        "ls",
+        "make",
+        "mvn",
+        "node",
+        "npm",
+        "npx",
+        "pnpm",
+        "popd",
+        "printf",
+        "ps",
+        "pushd",
+        "pwd",
+        "pytest",
+        "python",
+        "python3",
+        "rg",
+        "rm",
+        "ruff",
+        "tail",
+        "tr",
+        "uv",
+        "wc",
+        "where",
+        "which",
+        "whoami",
+        "yarn",
+    }
 )
-
-_PATH_RULES: tuple[_Rule, ...] = (
-    _rule(r"(?<![\w.-])\.env(?![.\w-])", _SECRET_REASON),
-    _rule(
+_PATH_RULES = (
+    re.compile(r"(?<![\w.-])\.env(?![.\w-])", re.IGNORECASE),
+    re.compile(
         r"(?<![\w.-])\.env\.(?!example(?:$|[\s\"'/:])|sample(?:$|[\s\"'/:])|"
         r"template(?:$|[\s\"'/:]))[\w.-]+",
-        _SECRET_REASON,
+        re.IGNORECASE,
     ),
-    _rule(r"\.pem(?=$|[\s\"'/:])", _SECRET_REASON),
-    _rule(r"\bid_(?:rsa|ed25519|ecdsa)\b", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.ssh(?:/|\s|$)", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.aws(?:/|\s|$)", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.config/gh-apps\b", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.git(?:/|[\s\"']|$)", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.netrc\b", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.npmrc\b", _SECRET_REASON),
-    _rule(r"\bcredentials[\w.-]*\.json\b", _SECRET_REASON),
-    _rule(r"\btoken\.js\b", _SECRET_REASON),
-    _rule(r"\bgh\s+auth\s+token\b", _SECRET_REASON),
-    _rule(r"\[Environment\]::GetEnvironmentVariables\(\)", _ENV_REASON),
-    _rule(r"\bEnv:?" + _SECRET_NAME + r"\b", _SECRET_REASON),
-    _rule(r"[$%]\{?(?:env:)?" + _SECRET_NAME + r"\b\}?", _SECRET_REASON),
+    re.compile(r"\.pem(?=$|[\s\"'/:])", re.IGNORECASE),
+    re.compile(r"\bid_(?:rsa|ed25519|ecdsa)\b", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.ssh(?:/|[\s\"']|$)", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.aws(?:/|[\s\"']|$)", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.config/gh-apps\b", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.git(?:/|[\s\"']|$)", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.netrc\b", re.IGNORECASE),
+    re.compile(r"(?:^|[/\s\"'=])\.npmrc\b", re.IGNORECASE),
+    re.compile(r"\bcredentials[\w.-]*\.json\b", re.IGNORECASE),
+    re.compile(r"\btoken\.js\b", re.IGNORECASE),
+    re.compile(r"\bgh\s+auth\s+token\b", re.IGNORECASE),
+    re.compile(r"[%$]\{?(?:env:)?" + _SECRET_NAME + r"\b\}?", re.IGNORECASE),
+    re.compile(r"\bEnv:?" + _SECRET_NAME + r"\b", re.IGNORECASE),
 )
-
-_SEGMENT_SPLIT = re.compile(r"(&&|\|\||[;&|\n])")
-_ENV_ORIGIN = re.compile(r"^\s*env\b", re.IGNORECASE)
-_REDIRECT_ONLY = re.compile(r"^\s*\d*[<>]")
 _GIT_ENV_ASSIGN = re.compile(
     r"(?:^|[\s;&|'\"`:(])GIT_(?:DIR|WORK_TREE)\s*=", re.IGNORECASE
 )
-_ENV_ASSIGN = re.compile(
-    r"^(?:(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+)"
-    r"|env\s+[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+))\s+)+"
+_GIT_VALUE_OPTIONS = frozenset(
+    {
+        "--git-dir",
+        "--work-tree",
+        "--exec-path",
+        "--namespace",
+        "--shallow-file",
+        "--super-prefix",
+    }
 )
-_WRAPPER = re.compile(r"^(?:(?:env|command|nohup|time)\s+(?=[A-Za-z_./~])(?!\S+=))+")
-_DRIVE_PATH = re.compile(r"^[A-Za-z]:")
-_WILDCARD_CHARS = frozenset("*?[")
-_CD_COMMANDS = frozenset({"cd", "chdir", "pushd", "push-location", "set-location", "sl"})
-_SUBCOMMANDS = frozenset(
-    {"push", "clean", "reset", "checkout", "restore", "switch", "config", "remote"}
+_PUSH_VALUE_OPTIONS = frozenset(
+    {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
+)
+_EXTRA_RULES = (
+    (re.compile(r"^gh\s+pr\s+merge\b", re.IGNORECASE), _PUSH_MAIN_REASON),
+    (re.compile(r"^(?:env|command|nohup|time)\s+-", re.IGNORECASE), _ENV_REASON),
+)
+_DISCARD_TARGETS = frozenset(
+    {".", "./", "*", "**", "./*", "./**", ":", ":/", ":(top)", ":/**"}
 )
 
 
-def _segments(command: str) -> list[tuple[str, str]]:
-    """Split into (preceding separator, segment) pairs."""
-    parts = _SEGMENT_SPLIT.split(command)
-    segments: list[tuple[str, str]] = []
-    separator = ""
-    for index, part in enumerate(parts):
-        if index % 2 == 0:
-            if part.strip():
-                segments.append((separator, part.strip()))
+def _is_discard_all(rest: list[str]) -> bool:
+    targets = [token.strip("\"'") for token in rest if not token.startswith("-")]
+    return any(target in _DISCARD_TARGETS for target in targets)
+
+
+def _shell_path(path: str | Path) -> str:
+    """把 Windows 盘符路径转成 seatbelt 能处理的 POSIX 形式。"""
+    text = str(path).replace("\\", "/")
+    if re.match(r"^[A-Za-z]:/", text):
+        return "/" + text[0].lower() + text[2:]
+    return text
+
+
+def _cd_target(item) -> Path | None:
+    """从 seatbelt 的 cd/pushd 命令取目标路径。"""
+    for token in item.argv[1:]:
+        if not token.startswith("-"):
+            return Path(token)
+    return None
+
+
+def _command_name(name: str) -> str:
+    """取可执行文件名并去掉 Windows 后缀。"""
+    return Path(name).name.lower().removesuffix(".exe")
+
+
+def _command_for_analysis(command: str) -> str:
+    """统一首个命令词的大小写和 .exe 后缀，便于 seatbelt 识别。"""
+    head, separator, tail = command.partition(" ")
+    return head.lower().removesuffix(".exe") + separator + tail
+
+
+def _seatbelt_reason(verdict) -> str | None:
+    """把 seatbelt 的判定映射成中文拒绝原因。"""
+    if verdict.level == Level.ALLOW:
+        return None
+    fixed: list[str] = []
+    for finding in sorted(verdict.findings, key=lambda item: -int(item.level)):
+        rule = finding.rule
+        if rule == "git.push.force-lease":
+            # 功能分支的 force-with-lease 交给 git 规则判断。
+            fixed.append("")
+        elif rule.startswith("secret.env-dump"):
+            fixed.append(_ENV_REASON)
+        elif rule.startswith(("secret.", "exfil.")):
+            fixed.append(_SECRET_REASON)
+        elif rule.startswith(("fs.rm", "fs.find", "code.delete-protected")):
+            fixed.append(_DELETE_REASON)
+        elif rule == "git.push.mirror":
+            fixed.append(_PUSH_MAIN_REASON)
+        elif rule.startswith("git.push"):
+            fixed.append(_PUSH_FORCE_REASON)
+        elif rule.startswith(("git.reset", "git.clean", "git.checkout", "git.restore", "git.switch")):
+            fixed.append(_WORKTREE_REASON)
+        elif rule.startswith("system."):
+            fixed.append(_PRIVILEGE_REASON)
         else:
-            separator = part
-    return segments
+            fixed.append(_CHECK_ERROR_REASON)
+    reasons = [reason for reason in fixed if reason]
+    return reasons[0] if reasons else None
 
 
-def _strip_prefixes(segment: str) -> str:
-    while True:
-        stripped = _ENV_ASSIGN.sub("", segment).strip()
-        stripped = _WRAPPER.sub("", stripped).strip()
-        if stripped == segment:
-            return segment
-        segment = stripped
+def _parse_git(argv: list[str]) -> tuple[str, list[str], list[str]] | None:
+    """解析 git 全局选项，返回子命令、仓库参数和剩余参数。"""
+    repo_args: list[str] = []
+    index = 1
+    while index < len(argv):
+        token = argv[index]
+        lower = token.lower()
+        if token == "-C" and index + 1 < len(argv):
+            repo_args.extend([token, argv[index + 1]])
+            index += 2
+            continue
+        if lower == "-c" and index + 1 < len(argv):
+            index += 2
+            continue
+        if token.startswith("-C") and len(token) > 2:
+            repo_args.append(token)
+            index += 1
+            continue
+        if lower in _GIT_VALUE_OPTIONS and index + 1 < len(argv):
+            if lower in {"--git-dir", "--work-tree"}:
+                repo_args.extend([token, argv[index + 1]])
+            index += 2
+            continue
+        if lower.startswith(tuple(option + "=" for option in _GIT_VALUE_OPTIONS)):
+            if lower.startswith(("--git-dir=", "--work-tree=")):
+                repo_args.append(token)
+            index += 1
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+
+    if index >= len(argv):
+        return None
+    return argv[index].lower(), repo_args, argv[index + 1 :]
 
 
-def _tokens(segment: str) -> list[str]:
-    try:
-        tokens = shlex.split(segment, posix=False)
-    except ValueError:
-        tokens = segment.split()
-    return [token.strip("\"'") for token in tokens]
-
-
-def _expand_home(target: str) -> str:
-    lower = target.lower()
-    home = str(Path.home())
-    for marker in ("$env:userprofile", "$home", "%userprofile%"):
-        if lower == marker or lower.startswith((marker + "/", marker + "\\")):
-            return home + target[len(marker) :]
-    if target.startswith("~"):
-        return home + target[1:]
-    return target
+def _check_git(cwd: Path, argv: list[str], branch_changed: bool) -> str | None:
+    """检查 git 子命令；seatbelt 已覆盖强推和大部分丢弃修改。"""
+    parsed = _parse_git(argv)
+    if parsed is None:
+        return None
+    subcommand, repo_args, rest = parsed
+    if subcommand == "push":
+        return _push_is_denied(rest, repo_args, cwd, branch_changed)
+    if subcommand == "config":
+        exposed = {"--list", "-l", "--get", "--get-all", "--get-regexp"}
+        return _SECRET_REASON if exposed.intersection(
+            token.lower() for token in rest
+        ) else None
+    if subcommand == "remote":
+        exposed = {"-v", "--verbose", "show", "get-url"}
+        return _SECRET_REASON if exposed.intersection(
+            token.lower() for token in rest
+        ) else None
+    if subcommand in {"checkout", "switch"}:
+        force_short = any(
+            token.startswith("-") and not token.startswith("--") and "f" in token.lower()
+            for token in rest
+        )
+        if force_short or {"--force", "--discard-changes"}.intersection(
+            token.lower() for token in rest
+        ):
+            return _WORKTREE_REASON
+        if _is_discard_all(rest):
+            return _WORKTREE_REASON
+    if subcommand == "restore":
+        lowered = [token.lower() for token in rest]
+        if "--staged" in lowered and "--worktree" not in lowered and "-w" not in lowered:
+            return None
+        if _is_discard_all(rest):
+            return _WORKTREE_REASON
+    return None
 
 
 def _is_main_ref(refspec: str) -> bool:
@@ -199,11 +296,6 @@ def _current_branch(repo_args: list[str], cwd: Path | None) -> str | None:
         return None
     branch = result.stdout.strip()
     return branch or None
-
-
-_PUSH_VALUE_OPTIONS = frozenset(
-    {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
-)
 
 
 def _push_is_denied(
@@ -241,7 +333,9 @@ def _push_is_denied(
     if any(_is_main_ref(refspec) for refspec in refspecs):
         return _PUSH_MAIN_REASON
 
-    needs_branch = not refspecs or any(refspec.upper() in {"HEAD", "@"} for refspec in refspecs)
+    needs_branch = not refspecs or any(
+        refspec.upper() in {"HEAD", "@"} for refspec in refspecs
+    )
     if not needs_branch:
         return None
     if branch_changed:
@@ -255,327 +349,55 @@ def _push_is_denied(
     return None
 
 
-_GIT_VALUE_OPTIONS = frozenset(
-    {
-        "--git-dir",
-        "--work-tree",
-        "--exec-path",
-        "--namespace",
-        "--shallow-file",
-        "--super-prefix",
-    }
-)
-
-
-def _parse_git(segment: str) -> tuple[str, list[str], list[str]] | None:
-    tokens = _tokens(segment)
-    if not tokens or Path(tokens[0]).name.lower() not in {"git", "git.exe"}:
-        return None
-
-    repo_args: list[str] = []
-    index = 1
-    while index < len(tokens):
-        token = tokens[index]
-        lower = token.lower()
-        if token == "-C" and index + 1 < len(tokens):
-            repo_args.extend([tokens[index], tokens[index + 1]])
-            index += 2
-            continue
-        if lower == "-c" and index + 1 < len(tokens):
-            index += 2
-            continue
-        if token.startswith("-C") and len(token) > 2:
-            repo_args.append(token)
-            index += 1
-            continue
-        if lower in _GIT_VALUE_OPTIONS and index + 1 < len(tokens):
-            if lower in {"--git-dir", "--work-tree"}:
-                repo_args.extend([tokens[index], tokens[index + 1]])
-            index += 2
-            continue
-        if lower.startswith(tuple(option + "=" for option in _GIT_VALUE_OPTIONS)):
-            if lower.startswith(("--git-dir=", "--work-tree=")):
-                repo_args.append(token)
-            index += 1
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        break
-
-    if index >= len(tokens):
-        return None
-    return tokens[index].lower(), repo_args, tokens[index + 1 :]
-
-
-def _is_branch_switch(segment: str) -> bool:
-    parsed = _parse_git(segment)
-    return parsed is not None and parsed[0] in {"checkout", "switch"}
-
-
-def _is_discard_all(rest: list[str]) -> bool:
-    targets = [token.strip("\"'") for token in rest if not token.startswith("-")]
-    return any(
-        target in {".", "./", "*", "**", "./*", "./**", ":", ":/", ":(top)", ":/**"}
-        for target in targets
-    )
-
-
-def _check_git(
-    segment: str,
-    cwd: Path | None,
-    branch_changed: bool = False,
-) -> str | None:
-    parsed = _parse_git(segment)
-    if parsed is None:
-        return None
-    subcommand, repo_args, rest = parsed
-    if subcommand not in _SUBCOMMANDS:
-        return None
-
-    if subcommand == "push":
-        return _push_is_denied(rest, repo_args, cwd, branch_changed)
-    if subcommand in {"config", "remote"}:
-        lowered = [token.lower() for token in rest]
-        if subcommand == "config":
-            exposed = {"--list", "-l", "--get", "--get-all", "--get-regexp"}
-        else:
-            exposed = {"-v", "--verbose", "show", "get-url"}
-        return _SECRET_REASON if exposed.intersection(lowered) else None
-    if subcommand == "reset":
-        if any(token.lower() == "--hard" for token in rest):
-            return _WORKTREE_REASON
-        return None
-    if subcommand == "clean":
-        for token in rest:
-            lower = token.lower()
-            if lower.startswith("-") and "f" in lower and "n" not in lower:
-                return _WORKTREE_REASON
-        return None
-    if subcommand in {"checkout", "switch"}:
-        force_short = any(
-            token.startswith("-") and not token.startswith("--") and "f" in token.lower()
-            for token in rest
-        )
-        if force_short or {"--force", "--discard-changes"}.intersection(
-            token.lower() for token in rest
-        ):
-            return _WORKTREE_REASON
-        if _is_discard_all(rest):
-            return _WORKTREE_REASON
-        return None
-    if subcommand == "restore":
-        lowered = [token.lower() for token in rest]
-        if "--staged" in lowered and "--worktree" not in lowered and "-w" not in lowered:
-            return None
-        if _is_discard_all(rest):
-            return _WORKTREE_REASON
-        return None
+def _check_text(command: str) -> str | None:
+    """检查 seatbelt 没覆盖的路径和秘密变量形式。"""
+    if _GIT_ENV_ASSIGN.search(command):
+        return _GIT_ENV_REASON
+    normalized = command.replace("\\", "/")
+    for rule in _PATH_RULES:
+        if rule.search(normalized):
+            return _SECRET_REASON
     return None
-
-
-def _is_recursive_remove(flags: list[str]) -> bool:
-    return any(flag.lower().startswith("-") and "r" in flag.lower() for flag in flags)
-
-
-def _is_recursive_windows(flags: list[str], names: set[str]) -> bool:
-    return any(flag.lower() in names for flag in flags)
-
-
-def _is_recursive_remove_item(flags: list[str]) -> bool:
-    for flag in flags:
-        lower = flag.lower()
-        if lower == "-r" or lower.startswith("-rec") or lower == "--recurse":
-            return True
-    return False
-
-
-def _dangerous_delete_target(target: str, cwd: Path | None, workspace_root: Path) -> bool:
-    target = target.strip().strip("\"'").rstrip(")}")
-    if target in {"", "/", "*", "**"}:
-        return True
-    if any(char in target for char in _WILDCARD_CHARS):
-        return True
-
-    target = _expand_home(target).replace("\\", "/")
-    if not target:
-        return True
-    if "$" in target or "%" in target:
-        return True
-    if re.match(r"^[A-Za-z]:$", target):
-        return True
-    if _DRIVE_PATH.match(target) and not Path(target).is_absolute():
-        return True
-    if cwd is None:
-        return True
-
-    path = Path(target)
-    if not path.is_absolute():
-        path = Path(cwd) / path
-    try:
-        resolved = path.resolve(strict=False)
-        workspace = Path(workspace_root).resolve(strict=False)
-    except OSError:
-        return True
-
-    key = os.path.normcase(str(resolved)).rstrip("\\/")
-    workspace_key = os.path.normcase(str(workspace)).rstrip("\\/")
-    if not key or key == workspace_key:
-        return True
-    if workspace_key.startswith(key + os.sep):
-        return True
-    if not key.startswith(workspace_key + os.sep):
-        return True
-    parts = PurePosixPath(key.replace(os.sep, "/")).parts
-    return ".git" in parts
-
-
-def _check_delete(segment: str, cwd: Path | None, workspace_root: Path) -> str | None:
-    tokens = _tokens(segment)
-    if not tokens:
-        return None
-    command = Path(tokens[0]).name.lower()
-    rest = tokens[1:]
-
-    if command == "rm":
-        flags = [token for token in rest if token.startswith("-")]
-        if not _is_recursive_remove(flags):
-            return None
-        targets = [token for token in rest if not token.startswith("-")]
-    elif command in {"rd", "rmdir", "del", "erase"}:
-        flags = [token for token in rest if token.startswith(("/", "-"))]
-        if not (
-            _is_recursive_windows(flags, {"/s", "-s", "--recursive"})
-            or _is_recursive_remove_item(flags)
-        ):
-            return None
-        targets = [token for token in rest if not token.startswith(("/", "-"))]
-    elif command in {"remove-item", "ri"}:
-        flags = [token for token in rest if token.startswith("-")]
-        if not _is_recursive_remove_item(flags):
-            return None
-        targets = [token for token in rest if not token.startswith("-")]
-    else:
-        return None
-
-    if not targets:
-        return None
-    if cwd is None:
-        return _CWD_REASON
-    if any(_dangerous_delete_target(target, cwd, workspace_root) for target in targets):
-        return _DELETE_REASON
-    return None
-
-
-def _normalize_executable(segment: str) -> str:
-    head, separator, tail = segment.partition(" ")
-    for suffix in (".exe", ".com"):
-        if head.lower().endswith(suffix):
-            head = head[: -len(suffix)]
-            break
-    return head + separator + tail
-
-
-def _check_segment(
-    segment: str,
-    cwd: Path | None,
-    workspace_root: Path,
-    branch_changed: bool = False,
-) -> str | None:
-    for rule in _COMMAND_RULES:
-        if rule.pattern.search(segment):
-            return rule.reason
-    git_reason = _check_git(segment, cwd, branch_changed)
-    if git_reason is not None:
-        return git_reason
-    return _check_delete(segment, cwd, workspace_root)
-
-
-def _change_directory(segment: str, cwd: Path | None) -> tuple[Path | None, bool]:
-    tokens = _tokens(segment)
-    if not tokens:
-        return cwd, False
-    command = Path(tokens[0]).name.lower()
-    if command in {"popd", "pop-location"}:
-        return None, True
-    if command not in _CD_COMMANDS:
-        return cwd, False
-
-    args = tokens[1:]
-    if command in {"pushd", "push-location"} and not args:
-        return None, True
-    directory_options = {
-        "/d",
-        "-d",
-        "-l",
-        "-p",
-        "-e",
-        "-path",
-        "-literalpath",
-        "--literal-path",
-        "--physical",
-        "--logical",
-    }
-    while args and args[0].lower() in directory_options:
-        args = args[1:]
-    if args and args[0] == "--":
-        args = args[1:]
-    target = args[0] if args else str(Path.home())
-    if target in {"-", "+1", "+2"} or target.startswith(("-+", "+")):
-        return None, True
-    if target.startswith("-"):
-        return None, True
-    target = _expand_home(target.strip("\"'").rstrip(")}"))
-    if "$" in target or "%" in target or any(char in target for char in _WILDCARD_CHARS):
-        return None, True
-
-    path = Path(target)
-    if not path.is_absolute():
-        if cwd is None:
-            return None, True
-        path = Path(cwd) / path
-    try:
-        return path.resolve(strict=False), True
-    except OSError:
-        return None, True
 
 
 def check_command(command: str, cwd: Path) -> str | None:
-    """Return a denial reason, or None when the command is allowed."""
+    """返回拒绝原因；允许时返回 None。"""
     if not isinstance(command, str) or not command.strip():
         return None
     try:
-        workspace_root = Path(cwd).resolve(strict=False)
-        effective_cwd: Path | None = workspace_root
+        analysis_command = _command_for_analysis(command)
+        verdict = analyze(analysis_command, ShellContext(cwd=_shell_path(cwd)))
+        reason = _seatbelt_reason(verdict)
+        if reason is not None:
+            return reason
+        if not verdict.commands:
+            return _CHECK_ERROR_REASON
+
+        names = [_command_name(item.name) for item in verdict.commands]
+        if any(name not in _ALLOWED_COMMANDS for name in names):
+            return _ALLOWLIST_REASON
+        for pattern, extra_reason in _EXTRA_RULES:
+            if pattern.search(command):
+                return extra_reason
+
         branch_changed = False
-        segments = _segments(command)
-        for index, (_, segment) in enumerate(segments):
-            if _GIT_ENV_ASSIGN.search(segment):
-                return _GIT_ENV_REASON
-            stripped = _strip_prefixes(segment)
-            if not stripped:
-                if _ENV_ORIGIN.match(segment):
-                    return _ENV_REASON
+        effective_cwd = cwd
+        for item in verdict.commands:
+            name = _command_name(item.name)
+            if name in {"cd", "chdir", "pushd"}:
+                target = _cd_target(item)
+                if target is not None:
+                    effective_cwd = target if target.is_absolute() else effective_cwd / target
                 continue
-            if _ENV_ORIGIN.match(segment) and _REDIRECT_ONLY.match(stripped):
-                return _ENV_REASON
-            stripped = _normalize_executable(stripped.lstrip("({").strip())
-            if not stripped:
+            if name != "git":
                 continue
-            if _is_branch_switch(stripped):
+            parsed = _parse_git(item.argv)
+            if parsed is not None and parsed[0] in {"checkout", "switch"}:
                 branch_changed = True
-            changed_cwd, changed = _change_directory(stripped, effective_cwd)
-            if changed:
-                next_separator = segments[index + 1][0] if index + 1 < len(segments) else ""
-                effective_cwd = changed_cwd if next_separator == "&&" else None
-                continue
-            reason = _check_segment(stripped, effective_cwd, workspace_root, branch_changed)
+            reason = _check_git(effective_cwd, item.argv, branch_changed)
             if reason is not None:
                 return reason
-        normalized = command.replace("\\", "/")
-        for rule in _PATH_RULES:
-            if rule.pattern.search(normalized):
-                return rule.reason
-        return None
-    except Exception:  # noqa: BLE001 - policy failures must fail closed
+
+        return _check_text(command)
+    except Exception:  # noqa: BLE001 - 策略失败必须 fail closed
         return _CHECK_ERROR_REASON
