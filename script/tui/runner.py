@@ -68,6 +68,7 @@ class SubprocessRunner:
         self.repo_root = Path(repo_root)
         self.argv_builder = argv_builder
         self._process: asyncio.subprocess.Process | None = None
+        self._spawn_task: asyncio.Task | None = None
         self._cleanup_result: bool | None = None
         self._terminate_lock = asyncio.Lock()
 
@@ -88,8 +89,8 @@ class SubprocessRunner:
         kwargs: dict = {}
         if os.name == "posix":
             kwargs["start_new_session"] = True
-        try:
-            process = await asyncio.create_subprocess_exec(
+        spawn = asyncio.create_task(
+            asyncio.create_subprocess_exec(
                 *argv,
                 cwd=str(self.repo_root),
                 stdout=asyncio.subprocess.PIPE,
@@ -97,9 +98,26 @@ class SubprocessRunner:
                 env=env,
                 **kwargs,
             )
+        )
+        self._spawn_task = spawn
+        try:
+            process = await spawn
+        except asyncio.CancelledError:
+            try:
+                process = await asyncio.shield(spawn)
+            except (OSError, asyncio.CancelledError):
+                process = None
+            if process is not None:
+                self._process = process
+                self._cleanup_result = await self._terminate(process)
+            else:
+                self._cleanup_result = True
+            raise
         except OSError as exc:
             yield RunEvent("cannot_start", str(exc))
             return
+        finally:
+            self._spawn_task = None
 
         self._process = process
         yield RunEvent("started", text=str(process.pid))
@@ -158,6 +176,19 @@ class SubprocessRunner:
                 self._process = None
 
     async def cancel(self) -> bool:
+        spawn = self._spawn_task
+        if spawn is not None:
+            try:
+                process = await asyncio.shield(spawn)
+            except (OSError, asyncio.CancelledError):
+                process = None
+            if process is not None:
+                self._process = process
+                result = await self._terminate(process)
+                self._cleanup_result = result
+                return result
+            self._cleanup_result = True
+            return True
         process = self._process
         if process is None:
             return True if self._cleanup_result is None else self._cleanup_result

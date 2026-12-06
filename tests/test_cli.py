@@ -211,6 +211,17 @@ def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     assert "error: boom" in captured.err
 
 
+def test_error_redacts_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    _install_stubs(monkeypatch, error=RuntimeError("boom dummy"))
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "dummy" not in captured.err
+    assert "[redacted]" in captured.err
+
+
 def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     _install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
 

@@ -9,7 +9,7 @@ from textual.widgets import Input, RichLog, Static, TextArea, Tree
 from script.tui.app import OmnTuiApp
 from script.tui.models import Project, Session, TuiState
 from script.tui.runner import RunEvent, RunRequest
-from script.tui.screens import RecoveryScreen
+from script.tui.screens import ConfirmScreen, RecoveryScreen
 from script.tui.store import StateStore
 from script.tui.widgets import SessionPane
 
@@ -160,6 +160,55 @@ async def test_cancel_marks_canceled(tmp_path: Path, monkeypatch: pytest.MonkeyP
         assert factory.runners[0].cancelled is True
 
 
+async def test_dialog_cancel_does_not_cancel_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    gate = asyncio.Event()
+    factory = Factory([RunEvent("started"), RunEvent("wait"), RunEvent("exit", exit_code=0)], gate)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=factory,
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "work"
+        await pilot.pause()
+        await pilot.click("#send")
+        await wait_for(pilot, lambda: app._status.get("p1:s1") == "running")
+        app.push_screen(ConfirmScreen("Cancel this dialog only"))
+        await pilot.pause()
+        await pilot.click("#dialog-cancel")
+        await pilot.pause()
+        assert app._status.get("p1:s1") == "running"
+        assert factory.runners[0].cancelled is False
+
+
+async def test_filter_preserves_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, _ = seed(tmp_path)
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SessionPane)
+        pane.task.text = "draft"
+        await pilot.pause()
+        filter_input = app.query_one("#filter", Input)
+        filter_input.focus()
+        await pilot.press(*"fix")
+        await pilot.pause(0.3)
+        assert pane.task.text == "draft"
+
+
 async def test_drafts_are_per_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     state_root, _, state = seed(tmp_path)
@@ -270,6 +319,52 @@ async def test_filter_narrows_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert "p2:s3" in app._session_nodes
 
 
+async def test_stale_block_survives_restart_until_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root, _, state = seed(tmp_path)
+    store = StateStore(state_root)
+    store.append_event(
+        state.projects[0],
+        state.projects[0].sessions[0],
+        {"run_id": "r1", "type": "start", "task": "old"},
+    )
+    first = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with first.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert "p1:s1" in first._stale
+    assert store.load().projects[0].sessions[0].blocked is True
+
+    second = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with second.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert "p1:s1" in second._stale
+        await pilot.click("#confirm-stopped")
+        await pilot.pause()
+        assert store.load().projects[0].sessions[0].blocked is False
+
+    third = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with third.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert "p1:s1" not in third._stale
+
+
 async def test_last_selection_is_restored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     state_root, _, state = seed(tmp_path)
@@ -349,7 +444,7 @@ async def test_quit_interrupts_active_runs(tmp_path: Path, monkeypatch: pytest.M
         app.action_quit()
         await pilot.pause()
         assert isinstance(app.screen, QuitConfirmScreen)
-        await pilot.click("#confirm")
+        await pilot.click("#dialog-confirm")
         await pilot.pause(0.3)
         assert factory.runners[0].cancelled is True
         assert app._status.get("p1:s1") == "interrupted"
@@ -402,7 +497,7 @@ async def test_duplicate_session_dialog_is_rejected(
         await pilot.click("#add-session")
         await pilot.pause()
         app.screen.query_one("#name", Input).value = "DEFAULT"
-        await pilot.click("#add")
+        await pilot.click("#dialog-add")
         await pilot.pause()
         assert len(app.state.projects[0].sessions) == 2
         assert app.screen.__class__.__name__ == "AddSessionScreen"
@@ -454,6 +549,35 @@ async def test_save_failure_keeps_banner(
         assert "disk full" in banner.render().plain
 
 
+async def test_bracket_session_name_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root = tmp_path / "state"
+    project_path = tmp_path / "alpha"
+    project_path.mkdir()
+    StateStore(state_root).save(
+        TuiState(
+            projects=[
+                Project(
+                    id="p1",
+                    path=str(project_path),
+                    sessions=[Session(id="s1", name="a[b]")],
+                )
+            ]
+        )
+    )
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        tree = app.query_one("#tree", Tree)
+        labels = [str(child.label) for child in tree.root.children[0].children]
+        assert any("a[b]" in label for label in labels)
+
+
 async def test_narrow_layout_keeps_controls_visible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -489,7 +613,7 @@ async def test_corrupt_state_starts_fresh(tmp_path: Path, monkeypatch: pytest.Mo
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, RecoveryScreen)
-        await pilot.click("#fresh")
+        await pilot.click("#dialog-fresh")
         await pilot.pause()
         assert app.state.projects == []
 
@@ -613,7 +737,7 @@ async def test_remove_project_keeps_omn_history(
         await pilot.pause()
         app._delete_selected()
         await pilot.pause()
-        await pilot.click("#confirm")
+        await pilot.click("#dialog-confirm")
         await pilot.pause()
         assert app.state.projects == []
         assert sentinel.exists()
@@ -637,14 +761,14 @@ async def test_add_project_and_session_dialogs(
         await pilot.click("#add-project")
         await pilot.pause()
         app.screen.query_one("#path", Input).value = str(new_project)
-        await pilot.click("#add")
+        await pilot.click("#dialog-add")
         await pilot.pause()
         assert len(app.state.projects) == 1
         project = app.state.projects[0]
         await pilot.click("#add-session")
         await pilot.pause()
         app.screen.query_one("#name", Input).value = "second"
-        await pilot.click("#add")
+        await pilot.click("#dialog-add")
         await pilot.pause()
         assert [session.name for session in project.sessions] == ["default", "second"]
 
@@ -666,7 +790,7 @@ async def test_edit_extras_dialog(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert screen.__class__.__name__ == "EditExtrasScreen"
         screen.query_one("#args", TextArea).text = "--model\nhy4-flash"
         assert screen.query_one("#args", TextArea).text == "--model\nhy4-flash"
-        await pilot.click("#save")
+        await pilot.click("#dialog-save")
         await pilot.pause()
         assert app.state.projects[0].sessions[0].extra_args == ["--model", "hy4-flash"]
 

@@ -85,6 +85,14 @@ def test_wrong_shaped_state_is_corrupt(tmp_path: Path) -> None:
             store.load()
 
 
+def test_invalid_utf8_state_is_corrupt(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "state")
+    store.ensure_root()
+    store.state_path.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(StateCorruptError):
+        store.load()
+
+
 def test_truncated_log_line_does_not_swallow_exit(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state")
     project = Project(id="p1", path=str(tmp_path / "alpha"))
@@ -126,6 +134,11 @@ def test_project_labels_disambiguate(tmp_path: Path) -> None:
     labels = project_labels([first, second])
     assert labels["a"] != labels["b"]
     assert "app" in labels["a"]
+
+    deep_first = Project(id="c", path=str(tmp_path / "one" / "shared" / "app"))
+    deep_second = Project(id="d", path=str(tmp_path / "two" / "shared" / "app"))
+    deep_labels = project_labels([deep_first, deep_second])
+    assert deep_labels["c"] != deep_labels["d"]
 
 
 def test_extra_args_reject_reserved_and_abbreviations() -> None:

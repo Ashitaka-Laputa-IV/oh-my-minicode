@@ -42,7 +42,7 @@ async def test_add_project_rejects_duplicate(tmp_path: Path) -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         app.screen.query_one("#path", Input).value = str(existing)
-        await pilot.click("#add")
+        await pilot.click("#dialog-add")
         await pilot.pause()
         assert app.result == "not-set"
         assert app.screen.query_one("#error", Static).render().plain
@@ -55,12 +55,12 @@ async def test_edit_extras_rejects_reserved(tmp_path: Path) -> None:
         await pilot.pause()
         app.screen.query_one("#args", TextArea).text = "--session=other"
         await pilot.pause()
-        await pilot.click("#save")
+        await pilot.click("#dialog-save")
         await pilot.pause(0.1)
         assert app.result == "not-set"
         assert app.screen.query_one("#error", Static).render().plain
         app.screen.query_one("#args", TextArea).text = "--model\nhy4-flash"
         await pilot.pause()
-        await pilot.click("#save")
+        await pilot.click("#dialog-save")
         await pilot.pause(0.1)
         assert app.result == ["--model", "hy4-flash"]

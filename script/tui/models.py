@@ -17,6 +17,7 @@ class Session:
     id: str
     name: str
     extra_args: list[str] = field(default_factory=list)
+    blocked: bool = False
 
 
 @dataclass
@@ -105,8 +106,18 @@ def project_labels(projects: list[Project]) -> dict[str, str]:
         if counts[name] == 1:
             labels[project.id] = name
             continue
-        parent = path.parent.name
-        labels[project.id] = f"{name} — {parent}" if parent else str(path)
+        for depth in range(2, len(path.parts) + 1):
+            candidate = " — ".join(path.parts[-depth:])
+            matches = sum(
+                1
+                for other in projects
+                if " — ".join(Path(other.path).parts[-depth:]) == candidate
+            )
+            if matches == 1:
+                labels[project.id] = candidate
+                break
+        else:
+            labels[project.id] = str(path)
     return labels
 
 

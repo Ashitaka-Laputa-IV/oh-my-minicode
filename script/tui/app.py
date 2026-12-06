@@ -76,6 +76,7 @@ class OmnTuiApp(App):
         self._session_nodes: dict[str, Tree.Node] = {}
         self._project_nodes: dict[str, Tree.Node] = {}
         self._missing: set[str] = set()
+        self._pane_key: str | None = None
         self._status: dict[str, str] = {}
         self._drafts: dict[str, str] = {}
         self._stale: set[str] = set()
@@ -104,7 +105,7 @@ class OmnTuiApp(App):
                         yield Button("Delete", id="delete")
                 yield Tree("sessions", id="tree")
             with Vertical(id="main"):
-                yield Static("", id="banner", classes="banner")
+                yield Static("", id="banner", classes="banner", markup=False)
                 yield SessionPane()
 
     async def on_mount(self) -> None:
@@ -132,6 +133,7 @@ class OmnTuiApp(App):
 
     def _after_state_loaded(self) -> None:
         self._labels = project_labels(self.state.projects)
+        blocked_changed = False
         for project in self.state.projects:
             for session in project.sessions:
                 key = self._key(project.id, session.id)
@@ -142,8 +144,14 @@ class OmnTuiApp(App):
                     self.notify(f"Could not read transcript: {exc}", severity="error")
                     unterminated = 0
                     self._status[key] = "idle"
-                if unterminated or self._status[key] == "kill_unconfirmed":
+                needs_block = unterminated or self._status[key] == "kill_unconfirmed"
+                if needs_block and not session.blocked:
+                    session.blocked = True
+                    blocked_changed = True
+                if session.blocked:
                     self._stale.add(key)
+        if blocked_changed:
+            self._save_state()
         last_project = find_project(self.state, self.state.last_project_id)
         if last_project is not None:
             self.selected_project_id = last_project.id
@@ -216,6 +224,11 @@ class OmnTuiApp(App):
         return text
 
     def _rebuild_tree(self) -> None:
+        if self._highlight_timer is not None:
+            self._highlight_timer.stop()
+            self._highlight_timer = None
+        if self._pane_key:
+            self._drafts[self._pane_key] = self.query_one(SessionPane).get_draft()
         tree = self.query_one("#tree", Tree)
         query = self.query_one("#filter", Input).value.strip().casefold()
         self._syncing_tree = True
@@ -295,6 +308,7 @@ class OmnTuiApp(App):
 
     def _clear_pane(self) -> None:
         pane = self.query_one(SessionPane)
+        self._pane_key = None
         self._project_context = False
         self.selected_project_id = None
         self.selected_session_id = None
@@ -314,6 +328,7 @@ class OmnTuiApp(App):
         self.selected_project_id = project.id
         self.selected_session_id = session.id
         key = self._key(project.id, session.id)
+        self._pane_key = key
         status = self._status.get(key, "idle")
         pane.set_session(project, session, project.path, status)
         pane.clear_log()
@@ -634,10 +649,12 @@ class OmnTuiApp(App):
             worker.cancel()
 
     def _confirm_stopped(self) -> None:
-        selected = self._selected()
+        selected = None if self._project_context else self._selected()
         if selected is None:
             return
         project, session = selected
+        session.blocked = False
+        self._save_state()
         self._stale.discard(self._key(project.id, session.id))
         self._refresh_labels()
         self._update_pane_state()
@@ -745,6 +762,8 @@ class OmnTuiApp(App):
         self._filter_timer = self.set_timer(0.15, self._rebuild_tree)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if len(self.screen_stack) > 1:
+            return
         button_id = event.button.id
         if button_id == "add-project":
             self.push_screen(

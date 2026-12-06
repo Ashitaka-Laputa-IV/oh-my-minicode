@@ -112,7 +112,7 @@ class StateStore:
         _chmod(self.state_path, 0o600)
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise StateCorruptError(str(exc)) from exc
         if not isinstance(data, dict):
             raise StateCorruptError("state root must be an object")
@@ -159,7 +159,14 @@ class StateStore:
                     isinstance(value, str) for value in session_extra
                 ):
                     raise StateCorruptError("state session extra_args is invalid")
-                sessions.append(Session(id=session_id, name=session_name, extra_args=session_extra))
+                sessions.append(
+                    Session(
+                        id=session_id,
+                        name=session_name,
+                        extra_args=session_extra,
+                        blocked=bool(session.get("blocked", False)),
+                    )
+                )
             projects.append(
                 Project(
                     id=project_id,
@@ -197,6 +204,7 @@ class StateStore:
                             "id": session.id,
                             "name": session.name,
                             "extra_args": session.extra_args,
+                            "blocked": session.blocked,
                         }
                         for session in project.sessions
                     ],

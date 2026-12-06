@@ -51,16 +51,16 @@ class AddProjectScreen(DialogScreen):
             )
             yield Input(placeholder="Absolute project path", id="path")
             yield Input(value="default", placeholder="First session", id="first-session")
-            yield Static("", id="error", classes="error")
+            yield Static("", id="error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Add", id="add", variant="primary")
-                yield Button("Cancel", id="cancel")
+                yield Button("Add", id="dialog-add", variant="primary")
+                yield Button("Cancel", id="dialog-cancel")
 
     def on_mount(self) -> None:
         self.query_one("#path", Input).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "cancel":
+        if event.button.id == "dialog-cancel":
             self.dismiss(None)
             return
         try:
@@ -88,16 +88,16 @@ class AddSessionScreen(DialogScreen):
                 classes="dialog-note",
             )
             yield Input(placeholder="Session name", id="name")
-            yield Static("", id="error", classes="error")
+            yield Static("", id="error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Add", id="add", variant="primary")
-                yield Button("Cancel", id="cancel")
+                yield Button("Add", id="dialog-add", variant="primary")
+                yield Button("Cancel", id="dialog-cancel")
 
     def on_mount(self) -> None:
         self.query_one("#name", Input).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "cancel":
+        if event.button.id == "dialog-cancel":
             self.dismiss(None)
             return
         try:
@@ -118,19 +118,19 @@ class EditExtrasScreen(DialogScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Static(self.title, classes="dialog-title")
+            yield Static(self.title, classes="dialog-title", markup=False)
             yield Static(
                 "One argv token per line. Use --flag=value when a value starts with '-'.",
                 classes="dialog-note",
             )
             yield TextArea("\n".join(self.values), id="args")
-            yield Static("", id="error", classes="error")
+            yield Static("", id="error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Save", id="save", variant="primary")
-                yield Button("Cancel", id="cancel")
+                yield Button("Save", id="dialog-save", variant="primary")
+                yield Button("Cancel", id="dialog-cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "cancel":
+        if event.button.id == "dialog-cancel":
             self.dismiss(None)
             return
         try:
@@ -148,13 +148,13 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Static(self.message, classes="dialog-title")
+            yield Static(self.message, classes="dialog-title", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Confirm", id="confirm", variant="error")
-                yield Button("Cancel", id="cancel")
+                yield Button("Confirm", id="dialog-confirm", variant="error")
+                yield Button("Cancel", id="dialog-cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "confirm")
+        self.dismiss(event.button.id == "dialog-confirm")
 
 
 class RecoveryScreen(ModalScreen[str]):
@@ -166,14 +166,14 @@ class RecoveryScreen(ModalScreen[str]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Static("State cannot be loaded", classes="dialog-title")
-            yield Static(self.message, classes="dialog-note")
+            yield Static(self.message, classes="dialog-note", markup=False)
             with Horizontal(classes="actions"):
                 if self.allow_fresh:
-                    yield Button("Start fresh", id="fresh", variant="primary")
-                yield Button("Quit", id="quit")
+                    yield Button("Start fresh", id="dialog-fresh", variant="primary")
+                yield Button("Quit", id="dialog-quit")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss("fresh" if event.button.id == "fresh" else "quit")
+        self.dismiss("fresh" if event.button.id == "dialog-fresh" else "quit")
 
 
 class QuitConfirmScreen(ModalScreen[bool]):
@@ -185,8 +185,8 @@ class QuitConfirmScreen(ModalScreen[bool]):
         with Vertical(classes="dialog"):
             yield Static(f"{self.count} run(s) are active. Quit and interrupt them?", classes="dialog-title")
             with Horizontal(classes="actions"):
-                yield Button("Quit", id="confirm", variant="error")
-                yield Button("Stay", id="cancel")
+                yield Button("Quit", id="dialog-confirm", variant="error")
+                yield Button("Stay", id="dialog-cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "confirm")
+        self.dismiss(event.button.id == "dialog-confirm")

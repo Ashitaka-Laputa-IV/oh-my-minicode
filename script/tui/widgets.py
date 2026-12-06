@@ -20,15 +20,15 @@ class SessionPane(Vertical):
         super().__init__(id="pane")
 
     def compose(self) -> ComposeResult:
-        yield Static("Select a session", id="session-header")
-        yield Static("", id="warning", classes="warning")
+        yield Static("Select a session", id="session-header", markup=False)
+        yield Static("", id="warning", classes="warning", markup=False)
         yield Button("Confirm stopped", id="confirm-stopped", classes="warning-button")
         yield RichLog(id="log", max_lines=5000, markup=False, auto_scroll=True)
         yield TaskInput()
         with Horizontal(id="composer-actions"):
             yield Button("Send", id="send", variant="primary")
             yield Button("Cancel", id="cancel", variant="error")
-            yield Static("", id="status")
+            yield Static("", id="status", markup=False)
 
     @property
     def task(self) -> TaskInput:
