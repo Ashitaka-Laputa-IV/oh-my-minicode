@@ -735,6 +735,40 @@ async def test_unconfirmed_kill_blocks_session(tmp_path: Path, monkeypatch: pyte
         assert pane.confirm_button.display is True
 
 
+async def test_missing_path_reenables_after_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    state_root = tmp_path / "state"
+    missing = tmp_path / "missing"
+    StateStore(state_root).save(
+        TuiState(
+            projects=[
+                Project(
+                    id="p1",
+                    path=str(missing),
+                    sessions=[Session(id="s1", name="default")],
+                )
+            ]
+        )
+    )
+    app = OmnTuiApp(
+        state_root=state_root,
+        runner_factory=Factory([]),
+        repo_root=tmp_path,
+        validate_paths=True,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_for(pilot, lambda: "p1" in app._missing)
+        missing.mkdir()
+        project = app.state.projects[0]
+        app._open_session(project, project.sessions[0])
+        pane = app.query_one(SessionPane)
+        pane.task.text = "retry"
+        await pilot.pause()
+        assert pane.send_button.disabled is False
+
+
 async def test_missing_path_disables_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     state_root = tmp_path / "state"

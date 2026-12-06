@@ -321,6 +321,11 @@ class OmnTuiApp(App):
         self._update_pane_state()
 
     def _open_session(self, project: Project, session: Session) -> None:
+        if Path(project.path).is_dir():
+            self._missing.discard(project.id)
+        else:
+            self._missing.add(project.id)
+        self._refresh_labels()
         if self.selected_project_id and self.selected_session_id:
             old = self._key(self.selected_project_id, self.selected_session_id)
             if old != self._key(project.id, session.id):
@@ -443,6 +448,8 @@ class OmnTuiApp(App):
             self._update_pane_state()
             self.notify("Project path is missing.")
             return
+        self._missing.discard(project.id)
+        self._refresh_labels()
         if not os.environ.get("OPENCODE_GO_API_KEY"):
             self.notify("OPENCODE_GO_API_KEY is not set.")
             return
