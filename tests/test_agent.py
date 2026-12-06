@@ -529,14 +529,20 @@ def test_build_backend_uses_policy_backend(tmp_path: Path):
 
 def test_file_route_supports_non_read_tools(tmp_path: Path):
     (tmp_path / "app.py").write_text("SENTINEL", encoding="utf-8")
+    (tmp_path / "app2.py").write_text("SENTINEL", encoding="utf-8")
     backend = build_backend(tmp_path)
 
     glob_paths = [match["path"] for match in backend.glob("**/*.py").matches or []]
     grep_paths = [match["path"] for match in backend.grep("SENTINEL", path="/").matches or []]
+    pathless_paths = [match["path"] for match in backend.grep("SENTINEL").matches or []]
+    limited = backend.grep("SENTINEL", max_count=1)
     ls_paths = [entry["path"] for entry in backend.ls("/").entries or []]
 
-    assert glob_paths == ["/app.py"]
-    assert grep_paths == ["/app.py"]
+    assert set(glob_paths) == {"/app.py", "/app2.py"}
+    assert set(grep_paths) == {"/app.py", "/app2.py"}
+    assert set(pathless_paths) == {"/app.py", "/app2.py"}
+    assert len(limited.matches or []) == 1
+    assert limited.truncated is True
     assert "/app.py" in ls_paths
 
     result = backend.edit("/app.py", "SENTINEL", "CHANGED")
@@ -551,15 +557,18 @@ def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
     (tmp_path / ".git" / "config").write_text("[core]", encoding="utf-8")
     (tmp_path / "apps").mkdir()
     (tmp_path / "apps" / ".env").write_text("NESTED=1", encoding="utf-8")
+    (tmp_path / "apps" / ".git").mkdir()
+    (tmp_path / "apps" / ".git" / "config").write_text("[nested]", encoding="utf-8")
     fake = FakeModel(
         responses=[
             _tool_call("read_file", {"file_path": "/.env"}, "c1"),
             _tool_call("read_file", {"file_path": "/.env.local"}, "c2"),
             _tool_call("read_file", {"file_path": "/.git/config"}, "c3"),
             _tool_call("read_file", {"file_path": "/apps/.env"}, "c4"),
-            _tool_call("write_file", {"file_path": "/.env", "content": "X=1"}, "c5"),
-            _tool_call("write_file", {"file_path": "/.git/config", "content": "x"}, "c6"),
-            _tool_call("delete", {"file_path": "/"}, "c7"),
+            _tool_call("read_file", {"file_path": "/apps/.git/config"}, "c5"),
+            _tool_call("write_file", {"file_path": "/.env", "content": "X=1"}, "c6"),
+            _tool_call("write_file", {"file_path": "/.git/config", "content": "x"}, "c7"),
+            _tool_call("delete", {"file_path": "/"}, "c8"),
             _final(),
         ]
     )
@@ -568,6 +577,13 @@ def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
 
     assert final == "done"
     assert "permission denied" in progress.lower()
+    read_messages = {
+        message.tool_call_id: message for message in _tool_messages(fake, "read_file")
+    }
+    assert len(read_messages) == 5
+    assert all(message.status == "error" for message in read_messages.values())
+    for secret in ("SECRET=1", "LOCAL=1", "[core]", "NESTED=1", "[nested]"):
+        assert secret not in progress
     assert tmp_path.exists()
     assert (tmp_path / ".env").read_text(encoding="utf-8") == "SECRET=1"
     assert (tmp_path / ".git" / "config").read_text(encoding="utf-8") == "[core]"
@@ -578,11 +594,14 @@ def test_file_permissions_allow_build_and_example(tmp_path: Path):
     (tmp_path / "build").mkdir()
     (tmp_path / "build" / "out.txt").write_text("BUILD-OK", encoding="utf-8")
     (tmp_path / ".env.example").write_text("EXAMPLE=1", encoding="utf-8")
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "apps" / ".env.example").write_text("NESTED-EXAMPLE=1", encoding="utf-8")
     fake = FakeModel(
         responses=[
             _tool_call("read_file", {"file_path": "/build/out.txt"}, "c1"),
             _tool_call("read_file", {"file_path": "/.env.example"}, "c2"),
-            _tool_call("delete", {"file_path": "/build"}, "c3"),
+            _tool_call("read_file", {"file_path": "/apps/.env.example"}, "c3"),
+            _tool_call("delete", {"file_path": "/build"}, "c4"),
             _final(),
         ]
     )
@@ -592,6 +611,7 @@ def test_file_permissions_allow_build_and_example(tmp_path: Path):
     assert final == "done"
     assert "BUILD-OK" in progress
     assert "EXAMPLE=1" in progress
+    assert "NESTED-EXAMPLE=1" in progress
     assert not (tmp_path / "build").exists()
 
 

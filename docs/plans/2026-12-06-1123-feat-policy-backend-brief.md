@@ -26,10 +26,10 @@
 
 ## 拦什么
 
-- 删除：`rm`、`rd`/`rmdir`、`del`、`Remove-Item` 的递归加强制形式；目标按有效工作目录解析后是根、家目录、工作区根/祖先/工作区外、通配路径、`.git`。`cd <工作区外> && rm -rf child` 也会被拒；`rm -rf build` 放行。
-- git 远端：`gh pr merge`、推 main/master、`--force`/`-f`/短选项簇含 `f`/`+refspec`、`--all`/`--mirror`；`-C`、`--git-dir`/`--work-tree`、当前分支和 `cd` 后的目录都解析。`git stash push` 不算 push；功能分支的 `--force-with-lease` 放行。
-- git 工作区：`git reset --hard`、`git clean -f`/`-fd`/`-fdx`、`git checkout -- .`/`-- ./`/`-- *`/`HEAD -- .`/`-f`、`git restore .`/`:/`/`./`/`*` 拒绝；`git stash`、`git stash push`、`git restore --staged .`、`git clean -nd`、`git commit` 放行。
-- 密钥：`.env`（完整模板名除外；`.env.example.bak` 仍拒绝）、`*.pem`、SSH/AWS/gh-apps、`.git/config`、`token.js`、`gh auth token`、裸 `env`/`printenv`/`set`、`printenv`/`set` 的已知秘密变量、`${GH_TOKEN}`/`Env:GH_TOKEN` 等。宽规则按你的“拒绝”保留。
+- 删除：`rm`、`rd`/`rmdir`、`del`、`Remove-Item` 的递归加强制形式（含 `del -r` 这种别名写法）；目标按有效工作目录解析后是根、家目录、工作区根/祖先/工作区外、通配路径、`.git`。`cd <工作区外> && rm -rf child`、子 shell `(cd ... && rm -rf .)`、`Push-Location` 链也会被拒；`rm -rf build` 放行。
+- git 远端：`gh pr merge`、推 main/master、`--force`/`-f`/短选项簇含 `f`/`+refspec`、`--all`/`--mirror`/`--branches`；`-C`、`--git-dir`/`--work-tree`/`--exec-path`、当前分支和 `cd` 后的目录都解析，`-o` 等选项的值不算 refspec；同一命令里先 `checkout`/`switch` 再裸 push、或设置 `GIT_DIR`/`GIT_WORK_TREE` 时保守拒绝；`git config --list`/`git remote -v` 视为泄漏 `.git/config`。`git stash push` 不算 push；功能分支的 `--force-with-lease` 放行。
+- git 工作区：`git reset --hard`、`git clean -f`/`-fd`/`-fdx`、`git checkout -- .`/`-- ./`/`-- *`/`HEAD -- .`/`-f`/`-qf`、`git restore .`/`:/`/`./`/`*`/`./*`/`**`/`:`、`git switch -f`/`--force`/`--discard-changes`/`-qf` 拒绝；`git stash`、`git stash push`、`git restore --staged .`、`git clean -nd`、`git switch -c feat/x`、`git commit` 放行。
+- 密钥：`.env`（完整模板名除外；`.env.example.bak` 仍拒绝）、`*.pem`、SSH/AWS/gh-apps、`.git`/`.git/config`、`token.js`、`gh auth token`、裸 `env`/`printenv`/`set`、`env -i`/`env -0`/`env FOO=bar > out`/`set 2>&1`、任意 KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL 变量的 `printenv`/`$...`/`${...}`/`%...%`/`$env:...`/`Env:` 形式。带选项的 `env`/`command`/`nohup`/`time` 和 `timeout`/`nice`/`exec`/`setsid`/`stdbuf`/`xargs` 包装保守拒绝。宽规则按你的“拒绝”保留。
 - 文件工具：`FilesystemPermission` 拒绝 `/.env.*` 读，以及 `/.env`、`/.git`、`/.git/**` 读写；模板文件放行。`/.env.*` 不做写拒绝，否则 `delete("/build")` 也会被挡住。
   原因：deepagents 的递归删除检查只保守判断“write deny 的 pattern 是否可能覆盖被删子树”。`/.env.*` 的通配符在根目录段，锚是 `/`，它会被当成可能覆盖 `/build`，于是 `delete("/build")` 被拒。读拒绝不参与 delete 检查，所以 `.env.*` 只做读拒绝。源码依据：`_glob_anchor` 对 `/.env.*` 返回 `/`，`_wildcard_delete_overlap` 对 anchor `/` 直接返回 True；官方 permissions 文档也写了目录删除是 all-or-nothing，bulk delete 按锚点保守判断。
 - 提权：`sudo`/`runas`、`reg add/delete`、`sc create/delete/...`、`Set-ExecutionPolicy`、`bcdedit`、`chmod -R 777 /`。

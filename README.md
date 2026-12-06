@@ -68,7 +68,7 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
-这不是沙箱：字符串匹配可以被嵌套 shell、解释器、编码或脚本绕过；命令文本里出现 `.env`、`.pem`、`token.js` 等路径时也会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`env`/`command`/`nohup`/`time` 这类简单包装会先剥离，但嵌套 shell 仍可绕过。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：字符串匹配可以被嵌套 shell、解释器、编码或脚本绕过；命令文本里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时也会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`env`/`command`/`nohup`/`time` 这类简单包装会先剥离，带选项的包装和 `timeout`/`nice`/`xargs` 等直接拒绝；`cd`/`pushd`/`Push-Location` 后的目录会被跟踪，但嵌套 shell 仍可绕过。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 
