@@ -50,11 +50,11 @@ SQLite 里是明文对话，可能包含工具读到的内容。把 `.omn/` 当�
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
-tracekit last        # 导出并校验最近一次运行
+tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"  # 导出并校验最近一次运行
 tracekit view --dev  # 查看所有运行
 ```
 
-记录保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
+`tracekit last` 默认把 `.tkb` 写到当前目录；`-o` 指定位置，`trust.json` 会写在它旁边。上面的写法把证据放进工作区的 `.omn/`（已被 git 忽略）。签名记录本身保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
 
 ## AGENTS.md
 
