@@ -101,7 +101,7 @@ _PATH_RULES: tuple[_Rule, ...] = (
     _rule(r"(?:^|[/\s\"'=])\.ssh(?:/|\s|$)", _SECRET_REASON),
     _rule(r"(?:^|[/\s\"'=])\.aws(?:/|\s|$)", _SECRET_REASON),
     _rule(r"(?:^|[/\s\"'=])\.config/gh-apps\b", _SECRET_REASON),
-    _rule(r"(?:^|[/\s\"'=])\.git(?:/|\s|$)", _SECRET_REASON),
+    _rule(r"(?:^|[/\s\"'=])\.git(?:/|[\s\"']|$)", _SECRET_REASON),
     _rule(r"(?:^|[/\s\"'=])\.netrc\b", _SECRET_REASON),
     _rule(r"(?:^|[/\s\"'=])\.npmrc\b", _SECRET_REASON),
     _rule(r"\bcredentials[\w.-]*\.json\b", _SECRET_REASON),
@@ -115,6 +115,9 @@ _PATH_RULES: tuple[_Rule, ...] = (
 _SEGMENT_SPLIT = re.compile(r"(&&|\|\||[;&|\n])")
 _ENV_ORIGIN = re.compile(r"^\s*env\b", re.IGNORECASE)
 _REDIRECT_ONLY = re.compile(r"^\s*\d*[<>]")
+_GIT_ENV_ASSIGN = re.compile(
+    r"(?:^|[\s;&|'\"`:(])GIT_(?:DIR|WORK_TREE)\s*=", re.IGNORECASE
+)
 _ENV_ASSIGN = re.compile(
     r"^(?:(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+)"
     r"|env\s+[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+))\s+)+"
@@ -551,7 +554,7 @@ def check_command(command: str, cwd: Path) -> str | None:
         branch_changed = False
         segments = _segments(command)
         for index, (_, segment) in enumerate(segments):
-            if re.match(r"^\s*GIT_(?:DIR|WORK_TREE)=", segment, re.IGNORECASE):
+            if _GIT_ENV_ASSIGN.search(segment):
                 return _GIT_ENV_REASON
             stripped = _strip_prefixes(segment)
             if not stripped:
