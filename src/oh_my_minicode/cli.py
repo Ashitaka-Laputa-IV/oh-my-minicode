@@ -2,11 +2,20 @@ import argparse
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import tracekit
 
-from oh_my_minicode.agent import build_agent, build_checkpointer, build_model, run
+from oh_my_minicode.agent import (
+    GATED_TOOLS,
+    ApprovalAborted,
+    build_agent,
+    build_checkpointer,
+    build_model,
+    run,
+)
 
 KEY_ENV = "OPENCODE_GO_API_KEY"
 
@@ -20,6 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
             "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
+            f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
+            "非终端环境默认拒绝，--yes 自动批准。"
+            "退出码：0 有最终回答，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
     parser.add_argument(
@@ -36,6 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--trace",
         action="store_true",
         help="用 Tracekit 记录并签名本次运行（默认关闭）。",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="自动批准需要审批的工具调用；只对本次运行有效。",
     )
     parser.add_argument("--task", required=True, help="要执行的任务。")
     return parser
@@ -83,6 +100,37 @@ def _export_trace(handle, resolved_path: Path) -> None:
         print(f"trace: export failed: {exc}", file=sys.stderr)
 
 
+def _is_interactive() -> bool:
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _make_decider(
+    auto_approve: bool,
+    interactive: bool,
+) -> Callable[[dict[str, Any]], bool] | None:
+    if auto_approve:
+        return lambda _action: True
+    if not interactive:
+        return None
+
+    def decide(_action: dict[str, Any]) -> bool:
+        try:
+            print("批准执行？[y/N] ", end="", flush=True)
+            answer = sys.stdin.readline()
+        except KeyboardInterrupt as exc:
+            raise ApprovalAborted("approval aborted") from exc
+        except (AttributeError, OSError, UnicodeEncodeError) as exc:
+            raise ApprovalAborted(f"cannot read approval: {exc}") from exc
+        if answer == "":
+            raise ApprovalAborted("approval aborted")
+        return answer.strip().casefold() in {"y", "yes"}
+
+    return decide
+
+
 def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
@@ -100,6 +148,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {KEY_ENV} is not set", file=sys.stderr)
         return 2
 
+    interactive = _is_interactive()
+    if not args.yes and not interactive:
+        print(
+            "非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。",
+            file=sys.stderr,
+        )
+    decide = _make_decider(args.yes, interactive)
+
     try:
         trace_handle = None
         if args.trace:
@@ -111,14 +167,18 @@ def main(argv: list[str] | None = None) -> int:
                 agent,
                 args.task,
                 {"configurable": {"thread_id": args.session}, "recursion_limit": 100},
-                sys.stderr,
                 redactions=(api_key,),
+                decide=decide,
+                show_actions=interactive and not args.yes,
             )
-        print(final, file=sys.stdout)
+        print(final)
         sys.stdout.flush()
         if trace_handle is not None:
             _export_trace(trace_handle, path)
         return 0
+    except KeyboardInterrupt:
+        print("error: interrupted", file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -1,4 +1,4 @@
-import io
+﻿import io
 import platform
 import shutil
 import subprocess
@@ -7,11 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
 from deepagents.backends import CompositeBackend, LocalShellBackend
-from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import Field
 
 from oh_my_minicode.agent import (
     BASE_URL,
@@ -22,39 +20,7 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
-    run,
 )
-
-
-class FakeModel(BaseChatModel):
-    responses: list[AIMessage]
-    model_name: str = DEFAULT_MODEL
-    index: int = 0
-    bound_tools: list[Any] = Field(default_factory=list)
-    seen_messages: list[list[Any]] = Field(default_factory=list)
-
-    @property
-    def _llm_type(self) -> str:
-        return "fake"
-
-    def _get_ls_params(self, **kwargs: Any) -> dict[str, str]:
-        return {"ls_provider": "openai", "ls_model_name": "hy4-flash"}
-
-    def bind_tools(self, tools: Any, **kwargs: Any) -> "FakeModel":
-        object.__setattr__(self, "bound_tools", list(tools))
-        return self
-
-    def _generate(
-        self,
-        messages: list[Any],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        object.__setattr__(self, "seen_messages", self.seen_messages + [list(messages)])
-        message = self.responses[min(self.index, len(self.responses) - 1)]
-        object.__setattr__(self, "index", self.index + 1)
-        return ChatResult(generations=[ChatGeneration(message=message)])
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -88,23 +54,6 @@ def _system_text(messages: list[Any]) -> str:
     return "\n".join(parts)
 
 
-def _run(agent: Any, task: str, session: str = "default") -> tuple[str, str]:
-    err = io.StringIO()
-    final = run(agent, task, {"configurable": {"thread_id": session}}, err)
-    return final, err.getvalue()
-
-
-def _final(text: str = "done") -> AIMessage:
-    return AIMessage(content=text)
-
-
-def _tool_call(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
-    return AIMessage(
-        content="",
-        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
-    )
-
-
 def test_build_model_uses_opencode_endpoint_and_stable_session_header():
     model = build_model("dummy", "session-a")
 
@@ -127,7 +76,7 @@ def test_build_model_uses_opencode_endpoint_and_stable_session_header():
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _run(agent, "hello")
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
@@ -136,7 +85,7 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
 def test_execute_description_describes_host_shell(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _run(agent, "hello")
 
     execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
@@ -149,12 +98,14 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
     assert str(tmp_path) in system
     assert "非交互" in system
+    assert "审批" in system
+    assert "不要重试" in system
     assert "/src/app.py" in system
     assert "宿主绝对路径" in system
     assert "glob`/`grep" in system or ("glob" in system and "不能省略" in system)
@@ -166,7 +117,7 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
 def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
     (tmp_path / "AGENTS.md").write_text("PROJECT-SENTINEL", encoding="utf-8")
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -177,7 +128,7 @@ def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
 
 def test_missing_agents_md_is_skipped(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, _ = _run(agent, "hello")
 
     assert final == "done"
@@ -229,7 +180,7 @@ def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "bridge")
 
     assert (tmp_path / "probe.txt").read_text(encoding="utf-8") == "SENTINEL-A"
@@ -254,7 +205,7 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "environment")
 
     assert str(tmp_path) in progress
@@ -268,7 +219,7 @@ def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, progress = _run(agent, "fail")
 
     assert final == "done"
@@ -283,7 +234,7 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "artifact")
 
     assert "tool: write_file" in progress
@@ -308,13 +259,13 @@ def test_run_reports_progress_and_final_answer(capsys):
             }
             yield {"model": {"messages": [_final("final answer")]}}
 
-    err = io.StringIO()
-    final = run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, err)
+    out = io.StringIO()
+    final = run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out)
 
     assert final == "final answer"
-    assert "tool: execute" in err.getvalue()
-    assert "final answer" not in err.getvalue()
-    assert "tool: execute success" not in err.getvalue()
+    assert "tool: execute" in out.getvalue()
+    assert "final answer" not in out.getvalue()
+    assert "tool: execute success" not in out.getvalue()
     assert capsys.readouterr().out == ""
 
 
@@ -331,9 +282,9 @@ def test_run_truncates_long_results():
             }
             yield {"model": {"messages": [_final()]}}
 
-    err = io.StringIO()
-    run(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, err)
-    assert len(err.getvalue()) < 5_000
+    out = io.StringIO()
+    run_with_stdout(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, out)
+    assert len(out.getvalue()) < 5_000
 
 
 def test_run_raises_when_no_final_answer():
@@ -349,7 +300,7 @@ def test_run_raises_when_no_final_answer():
             }
 
     with pytest.raises(NoFinalAnswerError):
-        run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
+        run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
 
 
 def test_whitespace_only_final_answer_is_an_error():
@@ -358,7 +309,7 @@ def test_whitespace_only_final_answer_is_an_error():
             yield {"model": {"messages": [AIMessage(content="   \n")]}}
 
     with pytest.raises(NoFinalAnswerError):
-        run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
+        run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
 
 
 def test_run_uses_last_tool_call_free_message():
@@ -367,8 +318,8 @@ def test_run_uses_last_tool_call_free_message():
             yield {"model": {"messages": [AIMessage(content="intermediate")]}}
             yield {"model": {"messages": [_final("last")]}}
 
-    err = io.StringIO()
-    assert run(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, err) == "last"
+    out = io.StringIO()
+    assert run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out) == "last"
 
 
 def test_build_checkpointer_creates_ignored_database(tmp_path: Path):
@@ -434,7 +385,7 @@ def test_host_absolute_file_path_is_rejected(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "host path")
 
     assert "virtual paths" in progress.lower() or "not supported" in progress.lower()
@@ -454,28 +405,11 @@ def test_progress_redacts_secrets(tmp_path: Path):
             }
             yield {"model": {"messages": [_final()]}}
 
-    err = io.StringIO()
-    run(FakeAgent(), "secret", {"configurable": {"thread_id": "s"}}, err, redactions=(secret,))
+    out = io.StringIO()
+    run_with_stdout(FakeAgent(), "secret", {"configurable": {"thread_id": "s"}}, out, redactions=(secret,))
 
-    assert secret not in err.getvalue()
-    assert "[redacted]" in err.getvalue()
-
-
-def test_broken_progress_stream_does_not_abort():
-    class BrokenStream:
-        def write(self, value: str) -> None:
-            raise OSError("stream closed")
-
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {
-                "tools": {
-                    "messages": [ToolMessage(content="x", tool_call_id="c1", name="execute")]
-                }
-            }
-            yield {"model": {"messages": [_final()]}}
-
-    assert run(FakeAgent(), "task", {"configurable": {"thread_id": "s"}}, BrokenStream()) == "done"
+    assert secret not in out.getvalue()
+    assert "[redacted]" in out.getvalue()
 
 
 def test_session_history_resumes_across_checkpointer_openings(tmp_path: Path):
@@ -500,7 +434,7 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
             _final("done"),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
@@ -571,7 +505,7 @@ def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, progress = _run(agent, "files")
 
     assert final == "done"
@@ -604,7 +538,7 @@ def test_file_permissions_allow_build_and_example(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, progress = _run(agent, "files")
 
     assert final == "done"
@@ -624,7 +558,7 @@ def test_subagent_inherits_file_permissions(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
@@ -644,7 +578,7 @@ def test_main_agent_execute_denial_is_a_tool_error(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, progress = _run(agent, "deny")
 
     assert final == "done"
@@ -672,7 +606,7 @@ def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path)
+    agent = build_agent(fake, tmp_path, use_approval=False)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
@@ -683,3 +617,4 @@ def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
     assert execute_results[-1].artifact is None
     assert "策略拒绝" in execute_results[-1].content
     assert "Invalid parameter" not in execute_results[-1].content
+
