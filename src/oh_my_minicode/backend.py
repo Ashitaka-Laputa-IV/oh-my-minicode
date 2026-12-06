@@ -1,16 +1,15 @@
-"""Composite backend that avoids searching the workspace twice."""
+"""避免重复搜索工作区的组合 backend。"""
 
 from deepagents.backends import CompositeBackend
 from deepagents.backends.protocol import GlobResult, GrepResult
 
 
 class FileRouteCompositeBackend(CompositeBackend):
-    """Composite router whose root searches cover the `/` file route once.
+    """组合路由；根搜索只覆盖 `/` 文件 route 一次。
 
-    The default backend is shell-capable and the `/` route serves file tools, so
-    `CompositeBackend` would search the same tree through both. Root `glob` and
-    `grep` therefore go to the `/` route only; path-scoped calls keep the normal
-    routing.
+    默认 backend 支持执行，`/` route 承载文件工具，所以 `CompositeBackend`
+    会通过两者搜索同一棵树。根 `glob` 和 `grep` 因此只走 `/` route；
+    带路径的调用仍按正常路由处理。
     """
 
     def _file_route(self):

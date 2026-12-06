@@ -1,4 +1,4 @@
-"""Best-effort command policy for the local shell backend."""
+"""本地 shell 的尽力而为命令策略。"""
 
 import os
 import re

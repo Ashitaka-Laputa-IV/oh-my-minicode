@@ -1,4 +1,4 @@
-"""Shell policy middleware, modelled on Deep Agents' allow-list middleware."""
+"""Shell 策略中间件，按 Deep Agents 官方 allow-list 中间件的形状实现。"""
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -14,16 +14,15 @@ from oh_my_minicode.policy import check_command
 
 
 class ShellPolicyMiddleware(AgentMiddleware):
-    """Reject high-risk `execute` calls with an error tool result.
+    """在 `execute` 工具执行前拒绝高危命令，返回错误工具结果。
 
-    The check runs before the shell tool, so a denied command never reaches the
-    backend. Returning a `ToolMessage(status="error")` matches the official
-    `ShellAllowListMiddleware` pattern: the graph continues and the model sees
-    the reason directly.
+    检查发生在 shell 工具之前，被拒命令不会到达 backend。返回
+    `ToolMessage(status="error")` 与官方 `ShellAllowListMiddleware` 一致：
+    图继续运行，模型直接看到原因。
     """
 
     trace_policy = TracePolicy(process_inputs=omit_payload)
-    """Keep command text out of middleware trace inputs."""
+    """避免命令文本进入中间件 trace 输入。"""
 
     def __init__(self, cwd: Path) -> None:
         super().__init__()

@@ -72,9 +72,8 @@ def build_backend(resolved_path: Path) -> CompositeBackend:
     return FileRouteCompositeBackend(
         default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
         routes={
-            # Filesystem permissions reject execution-capable defaults unless
-            # every permission path is route-scoped; keep file tools on a
-            # non-execution backend and execute on the default.
+            # permissions 不允许和可执行 default 共存，除非所有 permission
+            # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             "/large_tool_results/": StateBackend(),
             "/conversation_history/": StateBackend(),
@@ -163,7 +162,7 @@ def build_agent(
         subagents=[
             {
                 "name": "general-purpose",
-                "description": "General-purpose subagent for isolated subtasks.",
+                "description": "用于隔离子任务的通用子代理。",
                 "system_prompt": system_prompt,
                 "middleware": [memory, shell_policy],
             }
