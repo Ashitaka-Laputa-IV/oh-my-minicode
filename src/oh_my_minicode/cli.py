@@ -18,7 +18,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             f"运行前请设置 {KEY_ENV}。"
             "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
-            "execute 工具在主机上以你的权限运行 shell 命令。"
+            "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
+            ".env/.git 由文件权限保护。这不是沙箱。"
         ),
     )
     parser.add_argument(

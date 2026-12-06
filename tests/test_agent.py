@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from deepagents.backends import CompositeBackend, LocalShellBackend
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -142,6 +143,8 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
     description = _tool_description(execute).lower()
     assert "主机" in description
     assert "不是隔离的沙箱" in description
+    assert "策略" in description
+    assert "不要重试" in description
 
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
@@ -154,6 +157,7 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
     assert "非交互" in system
     assert "/src/app.py" in system
     assert "宿主绝对路径" in system
+    assert "glob`/`grep" in system or ("glob" in system and "不能省略" in system)
     assert "api 密钥" in system.lower()
     assert platform.system() in system or sys.platform in system
     assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
@@ -241,8 +245,8 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
                 "execute",
                 {
                     "command": (
-                        "python -c \"import os; print(os.getcwd()); "
-                        "print(os.environ.get('OMN_TEST_SENTINEL'))\""
+                        "python -c \"print(__import__('os').getcwd(), "
+                        "__import__('os').environ.get('OMN_TEST_SENTINEL'))\""
                     )
                 },
                 "c1",
@@ -260,7 +264,7 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
     fake = FakeModel(
         responses=[
-            _tool_call("execute", {"command": "python -c \"import sys; sys.exit(3)\""}, "c1"),
+            _tool_call("execute", {"command": "python -c \"raise SystemExit(3)\""}, "c1"),
             _final(),
         ]
     )
@@ -503,3 +507,179 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
     assert "非交互" in subagent_system
+
+
+def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
+    return [
+        message
+        for messages in fake.seen_messages
+        for message in messages
+        if isinstance(message, ToolMessage) and message.name == name
+    ]
+
+
+def test_build_backend_uses_composite_backend(tmp_path: Path):
+    backend = build_backend(tmp_path)
+
+    assert type(backend) is CompositeBackend
+    assert isinstance(backend.default, LocalShellBackend)
+    assert "/" in backend.routes
+    assert "/large_tool_results/" in backend.routes
+    assert "/conversation_history/" in backend.routes
+
+
+def test_file_route_supports_non_read_tools(tmp_path: Path):
+    (tmp_path / "app.py").write_text("SENTINEL", encoding="utf-8")
+    (tmp_path / "app2.py").write_text("SENTINEL", encoding="utf-8")
+    backend = build_backend(tmp_path)
+
+    glob_paths = [match["path"] for match in backend.glob("**/*.py", "/").matches or []]
+    grep_paths = [match["path"] for match in backend.grep("SENTINEL", path="/").matches or []]
+    limited = backend.grep("SENTINEL", path="/", max_count=1)
+    ls_paths = [entry["path"] for entry in backend.ls("/").entries or []]
+
+    assert set(glob_paths) == {"/app.py", "/app2.py"}
+    assert set(grep_paths) == {"/app.py", "/app2.py"}
+    assert len(limited.matches or []) == 1
+    assert limited.truncated is True
+    assert "/app.py" in ls_paths
+
+    result = backend.edit("/app.py", "SENTINEL", "CHANGED")
+    assert result.error is None
+    assert backend.read("/app.py").file_data["content"] == "CHANGED"
+
+
+def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
+    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("LOCAL=1", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]", encoding="utf-8")
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "apps" / ".env").write_text("NESTED=1", encoding="utf-8")
+    (tmp_path / "apps" / ".git").mkdir()
+    (tmp_path / "apps" / ".git" / "config").write_text("[nested]", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/.env"}, "c1"),
+            _tool_call("read_file", {"file_path": "/.env.local"}, "c2"),
+            _tool_call("read_file", {"file_path": "/.git/config"}, "c3"),
+            _tool_call("read_file", {"file_path": "/apps/.env"}, "c4"),
+            _tool_call("read_file", {"file_path": "/apps/.git/config"}, "c5"),
+            _tool_call("write_file", {"file_path": "/.env", "content": "X=1"}, "c6"),
+            _tool_call("write_file", {"file_path": "/.git/config", "content": "x"}, "c7"),
+            _tool_call("delete", {"file_path": "/"}, "c8"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "files")
+
+    assert final == "done"
+    assert "permission denied" in progress.lower()
+    read_messages = {
+        message.tool_call_id: message for message in _tool_messages(fake, "read_file")
+    }
+    assert len(read_messages) == 5
+    assert all(message.status == "error" for message in read_messages.values())
+    for secret in ("SECRET=1", "LOCAL=1", "[core]", "NESTED=1", "[nested]"):
+        assert secret not in progress
+    assert tmp_path.exists()
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "SECRET=1"
+    assert (tmp_path / ".git" / "config").read_text(encoding="utf-8") == "[core]"
+    assert (tmp_path / "apps" / ".env").read_text(encoding="utf-8") == "NESTED=1"
+
+
+def test_file_permissions_allow_build_and_example(tmp_path: Path):
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "out.txt").write_text("BUILD-OK", encoding="utf-8")
+    (tmp_path / ".env.example").write_text("EXAMPLE=1", encoding="utf-8")
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "apps" / ".env.example").write_text("NESTED-EXAMPLE=1", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/build/out.txt"}, "c1"),
+            _tool_call("read_file", {"file_path": "/.env.example"}, "c2"),
+            _tool_call("read_file", {"file_path": "/apps/.env.example"}, "c3"),
+            _tool_call("delete", {"file_path": "/build"}, "c4"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "files")
+
+    assert final == "done"
+    assert "BUILD-OK" in progress
+    assert "EXAMPLE=1" in progress
+    assert "NESTED-EXAMPLE=1" in progress
+    assert not (tmp_path / "build").exists()
+
+
+def test_subagent_inherits_file_permissions(tmp_path: Path):
+    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _tool_call("read_file", {"file_path": "/.env"}, "c2"),
+            _final("subdone"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    read_results = _tool_messages(fake, "read_file")
+    assert any("permission denied" in message.content.lower() for message in read_results)
+
+
+def test_main_agent_execute_denial_is_a_tool_error(tmp_path: Path):
+    marker = tmp_path / "marker"
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "execute",
+                {"command": f"echo x > {marker} && git push origin main"},
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, progress = _run(agent, "deny")
+
+    assert final == "done"
+    assert not marker.exists()
+    assert "策略拒绝" in progress
+    execute_results = _tool_messages(fake, "execute")
+    assert execute_results
+    assert execute_results[-1].status == "error"
+    assert execute_results[-1].artifact is None
+    assert "策略拒绝" in execute_results[-1].content
+    assert "Invalid parameter" not in execute_results[-1].content
+
+
+def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
+    marker = tmp_path / "marker"
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _tool_call(
+                "execute",
+                {"command": f"echo x > {marker} && git push origin main"},
+                "c2",
+            ),
+            _final("subdone"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    assert not marker.exists()
+    execute_results = _tool_messages(fake, "execute")
+    assert execute_results
+    assert execute_results[-1].status == "error"
+    assert execute_results[-1].artifact is None
+    assert "策略拒绝" in execute_results[-1].content
+    assert "Invalid parameter" not in execute_results[-1].content

@@ -11,14 +11,22 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import (
+    FilesystemPermission,
     HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
     register_harness_profile,
 )
-from deepagents.backends import CompositeBackend, LocalShellBackend, StateBackend
+from deepagents.backends import (
+    CompositeBackend,
+    FilesystemBackend,
+    LocalShellBackend,
+    StateBackend,
+)
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
+
+from oh_my_minicode.middleware import ShellPolicyMiddleware
 
 DEFAULT_MODEL = "hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
@@ -30,6 +38,10 @@ MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 EXECUTE_DESCRIPTION = (
     "在主机上执行 shell 命令，工作目录为工作区根目录。"
     "这不是隔离的沙箱：命令以调用者的权限运行。"
+    "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
+    "读取密钥/环境变量、提权等会被拒绝。"
+    "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
+    "换一种安全的做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
 )
 
@@ -59,6 +71,9 @@ def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
         default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
         routes={
+            # permissions 不允许和可执行 default 共存，除非所有 permission
+            # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
+            "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             "/large_tool_results/": StateBackend(),
             "/conversation_history/": StateBackend(),
         },
@@ -86,6 +101,7 @@ def build_system_prompt(resolved_path: Path) -> str:
         - 只接受以 `/` 开头的虚拟工作区路径。
         - 例如 `/src/app.py` 表示 {resolved_path / 'src' / 'app.py'}。
         - 不要把 `C:\\Users\\...` 这类宿主绝对路径传给文件工具；它们会被拒绝。
+        - 调用文件工具时必须显式给出路径：`ls`/`read_file` 给完整路径，`glob`/`grep` 的 `path` 不能省略，根目录写 `/`；不要依赖默认值。
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
         命令是非交互式的。不要等待 stdin、提问或请求批准。
@@ -103,6 +119,7 @@ def build_agent(
 ):
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
+    shell_policy = ShellPolicyMiddleware(resolved_path)
     register_harness_profile(
         f"openai:{DEFAULT_MODEL}",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
@@ -112,13 +129,42 @@ def build_agent(
         model=model,
         system_prompt=system_prompt,
         backend=backend,
-        middleware=[memory],
+        permissions=[
+            FilesystemPermission(
+                operations=["read", "write"],
+                paths=[
+                    "/.env.example",
+                    "/.env.sample",
+                    "/.env.template",
+                    "/**/.env.example",
+                    "/**/.env.sample",
+                    "/**/.env.template",
+                ],
+                mode="allow",
+            ),
+            FilesystemPermission(
+                operations=["read"],
+                paths=["/**/.env", "/**/.env.*", "/**/.git/**"],
+                mode="deny",
+            ),
+            FilesystemPermission(
+                operations=["read"],
+                paths=["/.env.*"],
+                mode="deny",
+            ),
+            FilesystemPermission(
+                operations=["read", "write"],
+                paths=["/.env", "/.git", "/.git/**"],
+                mode="deny",
+            ),
+        ],
+        middleware=[memory, shell_policy],
         subagents=[
             {
                 "name": "general-purpose",
-                "description": "General-purpose subagent for isolated subtasks.",
+                "description": "用于隔离子任务的通用子代理。",
                 "system_prompt": system_prompt,
-                "middleware": [memory],
+                "middleware": [memory, shell_policy],
             }
         ],
         checkpointer=checkpointer,
