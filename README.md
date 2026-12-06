@@ -96,6 +96,25 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 `--path` 下的 `AGENTS.md` 通过 deepagents 的 `MemoryMiddleware` 加载进系统提示词。它被视为该仓库的指令；只在你信任的仓库里运行。
 
+## Skills
+
+在 `--path` 下建 `skills/<name>/SKILL.md` 就会启用 skills；没有 `skills/` 目录时不加载，也不会出现在提示词里。启动时只把每个 skill 的 `name` 和 `description`（YAML frontmatter）列进系统提示词，agent 判断相关时再用 `read_file` 读完整内容。skill 目录里的脚本和参考文件也按需读取。
+
+```markdown
+---
+name: release-check
+description: 发布前检查版本号、变更日志和测试。用户提到发布或 release 时使用。
+---
+
+# Release check
+
+1. 检查版本号。
+2. 更新 CHANGELOG。
+3. 跑测试。
+```
+
+`name` 必须和目录名一致，只能用小写字母、数字和连字符。每次 `omn` 运行都会重新扫描，同一个 session 里新增或修改的 skill 下次运行就生效。主 agent 和 general-purpose 子代理看到同一组 skills，并通过 `/skills/...` 虚拟路径读取。Skills 是仓库提供的指令，和 `AGENTS.md` 一样只在你信任的仓库里运行。
+
 ## 安全边界
 
 `execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。

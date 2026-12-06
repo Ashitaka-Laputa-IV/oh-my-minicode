@@ -162,6 +162,42 @@ def test_agents_md_is_snapshotted_per_session(tmp_path: Path):
     assert not any(getattr(message, "content", None) == "first" for message in fake.seen_messages[2])
 
 
+def _write_skill(root: Path, name: str, description: str) -> None:
+    skill = root / "skills" / name / "SKILL.md"
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    skill.write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
+        encoding="utf-8",
+    )
+
+
+def test_skills_are_listed_and_reloaded_between_runs(tmp_path: Path):
+    _write_skill(tmp_path, "release-check", "RELEASE-SENTINEL")
+    fake = FakeModel(responses=[_final("one"), _final("two")])
+    with build_checkpointer(tmp_path, "skills") as saver:
+        agent = build_agent(fake, tmp_path, checkpointer=saver)
+        _run(agent, "first", session="skills")
+        _write_skill(tmp_path, "release-check", "RELEASE-EDITED")
+        _run(agent, "second", session="skills")
+
+    first_system = _system_text(fake.seen_messages[0])
+    second_system = _system_text(fake.seen_messages[1])
+    assert "RELEASE-SENTINEL" in first_system
+    assert "/skills/release-check/SKILL.md" in first_system
+    assert "RELEASE-SENTINEL" not in second_system
+    assert "RELEASE-EDITED" in second_system
+
+
+def test_no_skills_directory_adds_no_skill_prompt(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path, use_approval=False)
+    _run(agent, "hello")
+
+    system = _system_text(fake.seen_messages[0])
+    assert "Skills System" not in system
+    assert "skill_load_warnings" not in system
+
+
 def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
     fake = FakeModel(
         responses=[
@@ -441,6 +477,24 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
     assert "非交互" in subagent_system
+
+
+def test_general_purpose_subagent_sees_skills(tmp_path: Path):
+    _write_skill(tmp_path, "sub-skill", "SUB-SKILL-SENTINEL")
+    fake = FakeModel(
+        responses=[
+            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
+            _final("subdone"),
+            _final("done"),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, use_approval=False)
+    final, _ = _run(agent, "delegate")
+
+    assert final == "done"
+    subagent_system = _system_text(fake.seen_messages[1])
+    assert "SUB-SKILL-SENTINEL" in subagent_system
+    assert "/skills/sub-skill/SKILL.md" in subagent_system
 
 
 def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:

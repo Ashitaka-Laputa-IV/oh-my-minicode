@@ -144,11 +144,22 @@ def build_agent(
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
+    system_prompt = build_system_prompt(resolved_path)
+    # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
+    # 注入每次模型调用的系统提示词。
+    skills = ["/skills/"] if (resolved_path / "skills").is_dir() else None
+    subagent = {
+        "name": "general-purpose",
+        "description": "用于隔离子任务的通用子代理。",
+        "system_prompt": system_prompt,
+        "middleware": [memory, shell_policy],
+    }
+    if skills is not None:
+        subagent["skills"] = skills
     register_harness_profile(
         f"openai:{DEFAULT_MODEL}",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
     )
-    system_prompt = build_system_prompt(resolved_path)
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
@@ -183,14 +194,8 @@ def build_agent(
             ),
         ],
         middleware=[memory, shell_policy],
-        subagents=[
-            {
-                "name": "general-purpose",
-                "description": "用于隔离子任务的通用子代理。",
-                "system_prompt": system_prompt,
-                "middleware": [memory, shell_policy],
-            }
-        ],
+        skills=skills,
+        subagents=[subagent],
         interrupt_on=_approval_gate() if use_approval else None,
         checkpointer=checkpointer,
         debug=False,
@@ -459,7 +464,11 @@ def run(
 ) -> str:
     """运行一次任务，遇到审批暂停时继续，直到拿到最终回答。"""
     final: str | None = None
-    request: Any = {"messages": [{"role": "user", "content": task}]}
+    # 每次运行重新扫描 skills，避免同 session 复用旧缓存。
+    request: Any = {
+        "messages": [{"role": "user", "content": task}],
+        "skills_metadata": None,
+    }
 
     while True:
         pending, final = _stream_once(agent, request, config, redactions, final)
