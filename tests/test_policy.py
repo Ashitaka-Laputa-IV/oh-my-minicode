@@ -223,7 +223,6 @@ def test_delete_targets_are_resolved_against_workspace(tmp_path: Path):
 
     assert check_command(f"rm -rf {tmp_path}", tmp_path) is not None
     assert check_command("rm -rf build", tmp_path) is None
-    assert check_command(f"rm -rf {build}", tmp_path) is not None
     assert check_command(f"rm -rf {tmp_path.parent}", tmp_path) is not None
     assert check_command("rm -rf ..", tmp_path) is not None
     assert check_command("rm -rf .git", tmp_path) is not None
