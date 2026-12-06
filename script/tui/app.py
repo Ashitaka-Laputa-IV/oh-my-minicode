@@ -332,7 +332,12 @@ class OmnTuiApp(App):
         status = self._status.get(key, "idle")
         pane.set_session(project, session, project.path, status)
         pane.clear_log()
-        pane.replay(self.store.read_tail(project, session))
+        try:
+            events = self.store.read_tail(project, session)
+        except OSError as exc:
+            self.notify(f"Could not read transcript: {exc}", severity="error")
+            events = []
+        pane.replay(events)
         pane.set_draft(self._drafts.get(key, ""))
         self._update_pane_state()
 
@@ -342,10 +347,8 @@ class OmnTuiApp(App):
         else:
             self._missing.add(project.id)
         self._refresh_labels()
-        if self.selected_project_id and self.selected_session_id:
-            old = self._key(self.selected_project_id, self.selected_session_id)
-            if old != self._key(project.id, session.id):
-                self._drafts[old] = self.query_one(SessionPane).get_draft()
+        if self._pane_key:
+            self._drafts[self._pane_key] = self.query_one(SessionPane).get_draft()
         self._project_context = False
         self.selected_project_id = project.id
         self.selected_session_id = session.id

@@ -207,6 +207,10 @@ async def test_filter_preserves_draft(tmp_path: Path, monkeypatch: pytest.Monkey
         await pilot.press(*"fix")
         await pilot.pause(0.3)
         assert pane.task.text == "draft"
+        project = app.state.projects[0]
+        app._open_session(project, project.sessions[0])
+        await pilot.pause()
+        assert pane.task.text == "draft"
 
 
 async def test_drafts_are_per_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -560,7 +564,7 @@ async def test_bracket_session_name_renders(tmp_path: Path, monkeypatch: pytest.
                 Project(
                     id="p1",
                     path=str(project_path),
-                    sessions=[Session(id="s1", name="a[b]")],
+                    sessions=[Session(id="s1", name="x[/b]")],
                 )
             ]
         )
@@ -575,7 +579,9 @@ async def test_bracket_session_name_renders(tmp_path: Path, monkeypatch: pytest.
         await pilot.pause()
         tree = app.query_one("#tree", Tree)
         labels = [str(child.label) for child in tree.root.children[0].children]
-        assert any("a[b]" in label for label in labels)
+        assert any("x[/b]" in label for label in labels)
+        header = app.query_one(SessionPane).query_one("#session-header", Static)
+        assert "x[/b]" in header.render().plain
 
 
 async def test_narrow_layout_keeps_controls_visible(

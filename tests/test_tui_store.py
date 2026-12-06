@@ -76,6 +76,27 @@ def test_unknown_version_refuses(tmp_path: Path) -> None:
     assert store.state_path.exists()
 
 
+def test_duplicate_state_ids_are_corrupt(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "state")
+    store.ensure_root()
+    payload = {
+        "version": 1,
+        "projects": [
+            {
+                "id": "p1",
+                "path": str(tmp_path / "alpha"),
+                "sessions": [
+                    {"id": "s1", "name": "default"},
+                    {"id": "s1", "name": "other"},
+                ],
+            }
+        ],
+    }
+    store.state_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(StateCorruptError):
+        store.load()
+
+
 def test_wrong_shaped_state_is_corrupt(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state")
     store.ensure_root()

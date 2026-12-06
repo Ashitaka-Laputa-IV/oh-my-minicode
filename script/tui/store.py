@@ -123,6 +123,8 @@ class StateStore:
         if not isinstance(project_items, list):
             raise StateCorruptError("state projects must be a list")
         projects: list[Project] = []
+        project_ids: set[str] = set()
+        session_ids: set[str] = set()
         for item in project_items:
             if not isinstance(item, dict):
                 raise StateCorruptError("state project entry must be an object")
@@ -130,6 +132,9 @@ class StateStore:
             project_path = item.get("path")
             if not isinstance(project_id, str) or not SAFE_ID.fullmatch(project_id):
                 raise StateCorruptError("state project id is invalid")
+            if project_id in project_ids:
+                raise StateCorruptError("state project id is duplicated")
+            project_ids.add(project_id)
             if (
                 not isinstance(project_path, str)
                 or not project_path
@@ -145,6 +150,7 @@ class StateStore:
             if not isinstance(session_items, list):
                 raise StateCorruptError("state sessions must be a list")
             sessions: list[Session] = []
+            session_names: set[str] = set()
             for session in session_items:
                 if not isinstance(session, dict):
                     raise StateCorruptError("state session entry must be an object")
@@ -153,8 +159,15 @@ class StateStore:
                 session_extra = session.get("extra_args", [])
                 if not isinstance(session_id, str) or not SAFE_ID.fullmatch(session_id):
                     raise StateCorruptError("state session id is invalid")
+                if session_id in session_ids:
+                    raise StateCorruptError("state session id is duplicated")
+                session_ids.add(session_id)
                 if not isinstance(session_name, str) or not session_name:
                     raise StateCorruptError("state session name is invalid")
+                folded = session_name.casefold()
+                if folded in session_names:
+                    raise StateCorruptError("state session name is duplicated")
+                session_names.add(folded)
                 if not isinstance(session_extra, list) or not all(
                     isinstance(value, str) for value in session_extra
                 ):
