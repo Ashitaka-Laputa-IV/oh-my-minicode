@@ -11,24 +11,24 @@ KEY_ENV = "OPENCODE_GO_API_KEY"
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omn",
-        description="Run a one-shot code agent in a workspace.",
+        description="在工作区中运行一次性代码代理。",
         epilog=(
-            f"Set {KEY_ENV} before running. "
-            "History is stored under <path>/.omn/<session>.sqlite and is gitignored. "
-            "The execute tool runs shell commands on the host with your permissions."
+            f"运行前请设置 {KEY_ENV}。"
+            "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
+            "execute 工具在主机上以你的权限运行 shell 命令。"
         ),
     )
     parser.add_argument(
         "--path",
         default=str(Path.cwd()),
-        help="Absolute workspace directory (default: current directory).",
+        help="工作区绝对目录（默认：当前目录）。",
     )
     parser.add_argument(
         "--session",
         default="default",
-        help="Conversation session name (default: default).",
+        help="会话名称（默认：default）。",
     )
-    parser.add_argument("--task", required=True, help="Task to run.")
+    parser.add_argument("--task", required=True, help="要执行的任务。")
     return parser
 
 

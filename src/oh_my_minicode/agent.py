@@ -3,6 +3,7 @@ import json
 import platform
 import re
 import sys
+import textwrap
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -27,9 +28,9 @@ SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 
 EXECUTE_DESCRIPTION = (
-    "Run a shell command on the host in the workspace root. "
-    "This is not an isolated sandbox: commands run with the caller's permissions. "
-    "Use host paths or paths relative to the workspace root."
+    "在主机上执行 shell 命令，工作目录为工作区根目录。"
+    "这不是隔离的沙箱：命令以调用者的权限运行。"
+    "请使用主机路径或相对于工作区根目录的路径。"
 )
 
 ARG_LIMIT = 500
@@ -74,21 +75,25 @@ def build_memory(backend: CompositeBackend) -> MemoryMiddleware:
 
 def build_system_prompt(resolved_path: Path) -> str:
     shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
-    return f"""You are a minimal one-shot coding agent.
+    return textwrap.dedent(
+        f"""\
+        你是一个最小的单次运行编码代理。
 
-The workspace root is {resolved_path}.
-You are running on {platform.system()} ({sys.platform}); commands use {shell}.
-File tools accept only virtual workspace paths starting with `/`.
-For example, `/src/app.py` means:
-{resolved_path / 'src' / 'app.py'}.
-Do not pass host absolute paths such as C:\\Users\\... to file tools; they are rejected.
-The execute tool starts in the workspace root and uses host paths, including absolute paths.
+        工作区根目录是 {resolved_path}。
+        你运行在 {platform.system()} ({sys.platform}) 上；命令使用 {shell}。
 
-Commands are non-interactive. Do not wait for stdin, ask questions, or request approval.
-Do not read or print API keys, tokens, .env files, credentials, or private keys.
-A general-purpose subagent is available through the task tool when a subtask benefits from isolation.
-Work directly and finish with a concise final answer.
-"""
+        文件工具：
+        - 只接受以 `/` 开头的虚拟工作区路径。
+        - 例如 `/src/app.py` 表示 {resolved_path / 'src' / 'app.py'}。
+        - 不要把 `C:\\Users\\...` 这类宿主绝对路径传给文件工具；它们会被拒绝。
+        - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
+
+        命令是非交互式的。不要等待 stdin、提问或请求批准。
+        不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
+        当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
+        直接开始工作，最后给出简洁的最终答案。
+        """
+    )
 
 
 def build_agent(

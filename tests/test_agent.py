@@ -140,8 +140,8 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
 
     execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
     description = _tool_description(execute).lower()
-    assert "host" in description
-    assert "not an isolated sandbox" in description
+    assert "主机" in description
+    assert "不是隔离的沙箱" in description
 
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
@@ -151,10 +151,10 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
 
     system = _system_text(fake.seen_messages[0])
     assert str(tmp_path) in system
-    assert "non-interactive" in system.lower()
-    assert "/src/app.py" in system or "workspace-absolute" in system
-    assert "host absolute" in system.lower()
-    assert "api key" in system.lower() or "api keys" in system.lower()
+    assert "非交互" in system
+    assert "/src/app.py" in system
+    assert "宿主绝对路径" in system
+    assert "api 密钥" in system.lower()
     assert platform.system() in system or sys.platform in system
     assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
 
@@ -502,4 +502,4 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
     assert final == "done"
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
-    assert "non-interactive" in subagent_system.lower()
+    assert "非交互" in subagent_system
