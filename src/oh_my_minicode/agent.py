@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import platform
 import re
 import sys
@@ -24,6 +25,7 @@ from deepagents.backends import (
     LocalShellBackend,
     StateBackend,
 )
+from deepagents.middleware.summarization import create_summarization_tool_middleware
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
@@ -36,6 +38,51 @@ DEFAULT_MODEL = "hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 USER_AGENT = "oh-my-minicode/0.1"
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
+
+# 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
+SHELL_ENV_ALLOWLIST = {
+    "ALL_PROXY",
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "COMSPEC",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "LANG",
+    "LC_ALL",
+    "LOCALAPPDATA",
+    "LOGONSERVER",
+    "NO_PROXY",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PIP_INDEX_URL",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PYTHONIOENCODING",
+    "PYTHONUTF8",
+    "SESSIONNAME",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "UV_CACHE_DIR",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+    "UV_PROJECT_ENVIRONMENT",
+    "VIRTUAL_ENV",
+    "WINDIR",
+}
 
 MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 
@@ -88,9 +135,14 @@ def build_model(api_key: str, session: str | None) -> ChatOpenAI:
     )
 
 
+def shell_env() -> dict[str, str]:
+    """只返回 shell 命令需要的环境变量，避免把密钥带进子进程。"""
+    return {key: value for key, value in os.environ.items() if key.upper() in SHELL_ENV_ALLOWLIST}
+
+
 def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
-        default=LocalShellBackend(root_dir=resolved_path, inherit_env=True),
+        default=LocalShellBackend(root_dir=resolved_path, env=shell_env(), inherit_env=False),
         routes={
             # permissions 不允许和可执行 default 共存，除非所有 permission
             # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
@@ -147,6 +199,8 @@ def build_agent(
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
+    # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
+    compact = create_summarization_tool_middleware(model, backend)
     system_prompt = build_system_prompt(resolved_path)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
@@ -196,7 +250,7 @@ def build_agent(
                 mode="deny",
             ),
         ],
-        middleware=[memory, shell_policy],
+        middleware=[memory, shell_policy, compact],
         skills=skills,
         subagents=[subagent],
         interrupt_on=_approval_gate() if use_approval else None,

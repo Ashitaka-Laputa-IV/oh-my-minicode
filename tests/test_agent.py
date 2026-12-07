@@ -20,6 +20,7 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
+    shell_env,
 )
 
 
@@ -81,6 +82,15 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
     assert {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"} <= names
+
+
+def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path, use_approval=False)
+    _run(agent, "hello")
+
+    names = {_tool_name(tool) for tool in fake.bound_tools}
+    assert "compact_conversation" in names
 
 
 def test_execute_description_describes_host_shell(tmp_path: Path):
@@ -224,8 +234,11 @@ def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
     assert "SENTINEL-B" in progress
 
 
-def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_execute_uses_allowlisted_environment_and_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setenv("OMN_TEST_SENTINEL", "ENV-OK")
+    monkeypatch.setenv("LANG", "omn-test")
     fake = FakeModel(
         responses=[
             _tool_call(
@@ -233,7 +246,8 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
                 {
                     "command": (
                         "python -c \"print(__import__('os').getcwd(), "
-                        "__import__('os').environ.get('OMN_TEST_SENTINEL'))\""
+                        "__import__('os').environ.get('OMN_TEST_SENTINEL'), "
+                        "__import__('os').environ.get('LANG'))\""
                     )
                 },
                 "c1",
@@ -245,7 +259,24 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
     _, progress = _run(agent, "environment")
 
     assert str(tmp_path) in progress
-    assert "ENV-OK" in progress
+    assert "omn-test" in progress
+    assert "ENV-OK" not in progress
+
+
+def test_shell_env_keeps_proxy_and_index_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy:7890")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror/simple")
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://mirror/simple")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "secret")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+
+    env = shell_env()
+
+    assert env["HTTP_PROXY"] == "http://proxy:7890"
+    assert env["PIP_INDEX_URL"] == "https://mirror/simple"
+    assert env["UV_DEFAULT_INDEX"] == "https://mirror/simple"
+    assert "DEEPSEEK_API_KEY" not in env
+    assert "SSH_AUTH_SOCK" not in env
 
 
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
