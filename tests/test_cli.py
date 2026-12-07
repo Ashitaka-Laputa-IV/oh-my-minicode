@@ -7,7 +7,11 @@ import pytest
 from rich.console import Console
 
 from oh_my_minicode import cli
-from oh_my_minicode.agent import ApprovalAborted, NoFinalAnswerError
+from oh_my_minicode.agent import (
+    ApprovalAborted,
+    InvalidApprovalRequestError,
+    NoFinalAnswerError,
+)
 
 
 def _install_stubs(
@@ -34,11 +38,18 @@ def _install_stubs(
         recorded["session"] = session
         return "model"
 
+    class FakeSaver:
+        def delete_thread(self, thread_id: str) -> None:
+            recorded["deleted_thread"] = thread_id
+
+    saver = FakeSaver()
+    recorded["saver"] = saver
+
     @contextmanager
     def fake_checkpointer(path: Path, session: str):
         recorded["path"] = path
         recorded["checkpointer_session"] = session
-        yield "saver"
+        yield saver
 
     def fake_build_agent(model: object, path: Path, checkpointer: object = None):
         recorded["agent_path"] = path
@@ -158,7 +169,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
     assert recorded["console"] is not None
-    assert recorded["checkpointer"] == "saver"
+    assert recorded["checkpointer"] is recorded["saver"]
     assert recorded["checkpointer_session"] == "custom"
     assert recorded["instrument"] == ["omn:custom"]
     assert recorded["export"] == [("handle", tmp_path.resolve())]
@@ -295,6 +306,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
     assert exc.value.code == 0
     for expected in (
         "--task",
+        "-i",
         "--path",
         "--session",
         "--trace",
@@ -518,3 +530,221 @@ def test_keyboard_interrupt_exits_one(
     assert code == 1
     assert captured.out == ""
     assert "interrupted" in captured.err
+
+
+def _feed_inputs(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
+    pending = iter(values)
+
+    def fake_input(self: Console, prompt: str = "", **kwargs: object) -> str:
+        try:
+            return next(pending)
+        except StopIteration as exc:
+            raise EOFError from exc
+
+    monkeypatch.setattr(Console, "input", fake_input)
+
+
+def _repl_consoles() -> tuple[Console, Console, io.StringIO, io.StringIO]:
+    out_buffer = io.StringIO()
+    err_buffer = io.StringIO()
+    return (
+        cli._make_console(out_buffer),
+        cli._make_console(err_buffer),
+        out_buffer,
+        err_buffer,
+    )
+
+
+def test_repl_runs_turns_and_handles_commands(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch, "", "  hello  ", "/help", "/reset", "/exit")
+    tasks: list[str] = []
+    resets: list[str] = []
+    output, error, out_buffer, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        tasks.append(task)
+        return f"answer:{task}"
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert tasks == ["hello"]
+    assert resets == ["reset"]
+    text = out_buffer.getvalue()
+    assert "交互模式" in text
+    assert "命令：" in text
+    assert "已清空当前会话历史" in text
+    assert "answer:hello" in text
+    assert err_buffer.getvalue() == ""
+
+
+def test_repl_quit_returns_zero(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch, "/quit")
+    output, error, _, _ = _repl_consoles()
+
+    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+
+    assert code == 0
+
+
+def test_repl_eof_returns_zero(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch)
+    output, error, _, _ = _repl_consoles()
+
+    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+
+    assert code == 0
+
+
+def test_repl_ctrl_c_at_prompt_returns_zero(monkeypatch: pytest.MonkeyPatch):
+    def raise_interrupt(self: Console, prompt: str = "", **kwargs: object) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Console, "input", raise_interrupt)
+    output, error, _, _ = _repl_consoles()
+
+    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+
+    assert code == 0
+
+
+def test_repl_reset_failure_is_reported(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch, "/reset", "/exit")
+    output, error, out_buffer, err_buffer = _repl_consoles()
+
+    def reset() -> None:
+        raise RuntimeError("locked")
+
+    code = cli._repl(lambda task: "answer", reset, output, error)
+
+    assert code == 0
+    assert "已清空当前会话历史" not in out_buffer.getvalue()
+    assert "重置会话失败" in err_buffer.getvalue()
+    assert "locked" in err_buffer.getvalue()
+
+
+def test_repl_interrupt_resets_and_continues(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    resets: list[str] = []
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise KeyboardInterrupt
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert resets == ["reset"]
+    assert "已中断" in err_buffer.getvalue()
+    assert "当前会话历史已清空" in err_buffer.getvalue()
+
+
+def test_repl_interrupt_reports_when_reset_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise KeyboardInterrupt
+
+    def reset() -> None:
+        raise RuntimeError("locked")
+
+    code = cli._repl(run_turn, reset, output, error)
+
+    assert code == 0
+    assert "已中断" in err_buffer.getvalue()
+    assert "当前会话历史已清空" not in err_buffer.getvalue()
+    assert "重置会话失败" in err_buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ApprovalAborted("approval aborted"),
+        InvalidApprovalRequestError("bad payload"),
+    ],
+)
+def test_repl_approval_error_resets_and_continues(
+    failure: Exception,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    resets: list[str] = []
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise failure
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert resets == ["reset"]
+    assert str(failure) in err_buffer.getvalue()
+    assert "审批中止" in err_buffer.getvalue()
+
+
+def test_repl_generic_error_keeps_history(monkeypatch: pytest.MonkeyPatch):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    resets: list[str] = []
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise RuntimeError("boom")
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert resets == []
+    assert "boom" in err_buffer.getvalue()
+    assert "本轮失败" in err_buffer.getvalue()
+
+
+def test_interactive_flag_requires_tty(monkeypatch: pytest.MonkeyPatch):
+    _install_stubs(monkeypatch, interactive=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["-i"])
+
+    assert exc.value.code == 2
+
+
+def test_interactive_flag_rejects_task(monkeypatch: pytest.MonkeyPatch):
+    _install_stubs(monkeypatch, interactive=True)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["-i", "--task", "hello"])
+
+    assert exc.value.code == 2
+
+
+def test_interactive_main_runs_repl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    recorded = _install_stubs(monkeypatch, interactive=True)
+    _feed_inputs(monkeypatch, "hello", "/reset", "/exit")
+
+    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i"])
+
+    assert code == 0
+    assert recorded["task"] == "hello"
+    assert recorded["deleted_thread"] == "s"
+    assert recorded["show_actions"] is True
+    assert "final" in capsys.readouterr().out
+
+
+def test_interactive_trace_exports_at_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch, interactive=True)
+    _feed_inputs(monkeypatch, "/exit")
+
+    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i", "--trace"])
+
+    assert code == 0
+    assert recorded["instrument"] == ["omn:s"]
+    assert recorded["export"] == [("handle", tmp_path.resolve())]

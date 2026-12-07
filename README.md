@@ -21,11 +21,22 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 ```
 
 - `--path` 必须是绝对路径，默认当前目录。
-- `--task` 是任务，必填。
+- `--task` 是任务，和 `-i` 二选一。
+- `-i` / `--interactive` 进入交互式 REPL。
 - `--session` 是会话名，默认 `default`。
 - `--yes` 自动批准需要审批的工具调用；只对本次运行有效。
 
-每次命令只跑一轮，过程中可以多次暂停等待审批。过程（工具名、参数、结果摘要）、审批提示和最终回答都直接输出。
+不带 `-i` 时每次命令只跑一轮，过程中可以多次暂停等待审批。过程（工具名、参数、结果摘要）、审批提示和最终回答都直接输出。
+
+## 交互模式
+
+```bash
+omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
+```
+
+每行输入一个任务，回车执行；同一个 `--session` 会保留上下文。输入 `/help` 查看命令，`/reset` 清空当前会话历史，`/exit` 或 `/quit` 退出。
+
+在一轮执行中按 Ctrl-C 会中断该轮并清空当前会话历史；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。审批提示仍然逐项询问；`--yes` 自动批准。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
 
 ## 工具审批
 
@@ -56,7 +67,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 
 对话保存在 `<path>/.omn/<session>.sqlite`。每个 session 使用独立数据库，`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
 
-同一个 `--session` 会接着上次的对话；换一个 `--session` 就是新对话。`AGENTS.md` 会在会话第一次运行时快照，改了文件后要换新 session 才会生效。
+同一个 `--session` 会接着上次的对话；换一个 `--session` 就是新对话。`AGENTS.md` 会在会话第一次运行时快照；一次性运行里改了文件要换新 session 才会生效。REPL 里的 `/reset` 会清空当前会话的对话历史，下一轮会重新读取 `AGENTS.md`。
 
 同一个 session 不要并发跑多个 `omn`；SQLite 会锁。不同 session 使用不同数据库。一个打开的审批提示也算正在运行，同 session 再启动会丢弃待审批调用。
 
