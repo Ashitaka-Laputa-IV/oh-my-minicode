@@ -78,14 +78,19 @@ def _flush_trace() -> None:
     autotrace.flush()
 
 
-def _export_trace(handle, resolved_path: Path) -> None:
+def _export_trace(
+    handle,
+    resolved_path: Path,
+    console: Console | None = None,
+) -> None:
     """把本次 Tracekit 记录导出到工作区 .omn/；失败只警告，不影响任务结果。"""
     # shortcut: `tracekit last` 取最新一条 run；并行会话同时跑时应改用 export --run <id>。
     out = resolved_path / ".omn" / "last.tkb"
+    if console is None:
+        console = _make_console(sys.stderr)
     try:
         _flush_trace()
         handle.close("omn finished")
-        print(f"trace: exporting to {out}", file=sys.stderr)
         result = subprocess.run(
             [sys.executable, "-m", "tracekit", "last", "-o", str(out)],
             capture_output=True,
@@ -94,16 +99,18 @@ def _export_trace(handle, resolved_path: Path) -> None:
             errors="replace",
             check=False,
         )
-        for text in (result.stdout, result.stderr):
-            if text:
-                print(text.rstrip(), file=sys.stderr)
-        if result.returncode != 0:
-            print(
-                f'trace: export failed (exit {result.returncode}); retry: tracekit last -o "{out}"',
-                file=sys.stderr,
+        if result.returncode == 0:
+            status = "已导出并校验" if "VERIFIED" in result.stdout else "已导出"
+            console.print(f"[green]trace: {status}到 {escape(str(out))}[/]")
+        else:
+            console.print(
+                f"[yellow]trace: 导出失败（exit {result.returncode}）；"
+                f'重试：tracekit last -o "{escape(str(out))}"[/]'
             )
     except Exception as exc:  # noqa: BLE001 - tracing must not fail the task
-        print(f"trace: export failed: {exc}", file=sys.stderr)
+        console.print(
+            f"[yellow]trace: 导出失败：{escape(_sanitize_display(str(exc)))}[/]"
+        )
 
 
 def _is_interactive() -> bool:
@@ -196,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                 approval_console=err_console,
             )
         if trace_handle is not None:
-            _export_trace(trace_handle, path)
+            _export_trace(trace_handle, path, err_console)
         _print_final(final, out_console)
         return 0
     except KeyboardInterrupt:

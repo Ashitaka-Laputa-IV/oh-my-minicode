@@ -26,7 +26,7 @@ def _install_stubs(
         recorded.setdefault("instrument", []).append(name)
         return "handle"
 
-    def fake_export(handle: object, path: Path):
+    def fake_export(handle: object, path: Path, console: object = None):
         recorded.setdefault("export", []).append((handle, path))
 
     def fake_build_model(api_key: str, session: str):
@@ -191,7 +191,10 @@ def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert command[:4] == [sys.executable, "-m", "tracekit", "last"]
     assert command[-2:] == ["-o", str(tmp_path / ".omn" / "last.tkb")]
     assert kwargs["capture_output"] is True
-    assert "VERIFIED" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "已导出并校验" in err
+    assert str(tmp_path / ".omn" / "last.tkb") in err
+    assert "VERIFIED" not in err
 
 
 def test_trace_export_finishes_before_final_answer(
@@ -201,7 +204,9 @@ def test_trace_export_finishes_before_final_answer(
     order: list[str] = []
     _install_stubs(monkeypatch)
     monkeypatch.setattr(
-        cli, "_export_trace", lambda handle, path: order.append("export")
+        cli,
+        "_export_trace",
+        lambda handle, path, console=None: order.append("export"),
     )
     monkeypatch.setattr(
         cli, "_print_final", lambda text, console: order.append("final")
@@ -233,8 +238,9 @@ def test_export_trace_failure_only_warns(
     cli._export_trace(Handle(), tmp_path)
 
     err = capsys.readouterr().err
-    assert "boom" in err
-    assert "export failed" in err
+    assert "导出失败" in err
+    assert "tracekit last -o" in err
+    assert "boom" not in err
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):

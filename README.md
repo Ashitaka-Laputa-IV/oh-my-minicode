@@ -68,7 +68,7 @@ SQLite 里是明文对话，可能包含工具读到的内容和审批参数。�
 
 ## 可追溯记录
 
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
+默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），并在 stderr 打印一行导出状态；详细的工具调用校验留在 `.tkb`。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
@@ -82,7 +82,7 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 ## 可追溯记录
 
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
+默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），并在 stderr 打印一行导出状态；详细的工具调用校验留在 `.tkb`。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
