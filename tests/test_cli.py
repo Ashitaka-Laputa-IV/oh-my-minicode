@@ -180,6 +180,27 @@ def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert "VERIFIED" in capsys.readouterr().err
 
 
+def test_trace_export_finishes_before_final_answer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    order: list[str] = []
+    _install_stubs(monkeypatch)
+    monkeypatch.setattr(
+        cli, "_export_trace", lambda handle, path: order.append("export")
+    )
+    monkeypatch.setattr(
+        cli, "_print_final", lambda text, console: order.append("final")
+    )
+
+    code = cli.main(
+        ["--path", str(tmp_path), "--task", "hello", "--trace"]
+    )
+
+    assert code == 0
+    assert order == ["export", "final"]
+
+
 def test_export_trace_failure_only_warns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ):

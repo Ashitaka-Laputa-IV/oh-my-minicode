@@ -192,9 +192,9 @@ def main(argv: list[str] | None = None) -> int:
                 show_actions=interactive and not args.yes,
                 console=out_console,
             )
-        _print_final(final, out_console)
         if trace_handle is not None:
             _export_trace(trace_handle, path)
+        _print_final(final, out_console)
         return 0
     except KeyboardInterrupt:
         _print_error(err_console, "interrupted")
