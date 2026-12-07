@@ -273,7 +273,7 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
     agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "artifact")
 
-    assert "tool: write_file" in progress
+    assert "-> write_file" in progress
     assert not (tmp_path / "large_tool_results").exists()
     assert not (tmp_path / "conversation_history").exists()
     backend = build_backend(tmp_path)
@@ -299,10 +299,30 @@ def test_run_reports_progress_and_final_answer(capsys):
     final = run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out)
 
     assert final == "final answer"
-    assert "tool: execute" in out.getvalue()
+    assert "-> execute" in out.getvalue()
+    assert "<- execute" in out.getvalue()
+    assert "tool: execute" not in out.getvalue()
     assert "final answer" not in out.getvalue()
-    assert "tool: execute success" not in out.getvalue()
     assert capsys.readouterr().out == ""
+
+
+def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
+    (tmp_path / "probe.txt").write_text("[red]x[/red] :rocket:", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/probe.txt"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, use_approval=False)
+
+    _, progress = _run(agent, "read")
+
+    assert "-> read_file" in progress
+    assert "<- read_file" in progress
+    assert "tool: read_file" not in progress
+    assert "[red]x[/red]" in progress
+    assert ":rocket:" in progress
 
 
 def test_run_truncates_long_results():

@@ -26,6 +26,8 @@ from deepagents.backends import (
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
+from rich.console import Console
+from rich.markup import escape
 
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
@@ -294,25 +296,34 @@ def _print_progress(
     node: str,
     message: Any,
     redactions: tuple[str, ...],
+    console: Console,
 ) -> str | None:
     """打印一条模型或工具更新；有最终回答时返回文本。"""
     if node == "model":
         tool_calls = getattr(message, "tool_calls", None) or []
         if tool_calls:
             for tool_call in tool_calls:
-                name = tool_call.get("name", "tool")
+                name = escape(str(tool_call.get("name", "tool")))
                 args = _truncate(
-                    _format_args(tool_call.get("args", {})),
+                    _redact(_format_args(tool_call.get("args", {})), redactions),
                     ARG_LIMIT,
                 )
-                print(_redact(f"tool: {name} {args}", redactions))
+                console.print(
+                    f"[bold cyan]->[/] [bold]{name}[/] [dim]{escape(args)}[/]",
+                    highlight=False,
+                )
             return None
         text = _message_text(message).strip()
         return text or None
     if node == "tools":
-        name = getattr(message, "name", None) or "tool"
-        summary = _truncate(_message_text(message), RESULT_LIMIT)
-        print(_redact(f"tool: {name} {summary}", redactions))
+        name = escape(str(getattr(message, "name", None) or "tool"))
+        summary = " ".join(
+            _truncate(_redact(_message_text(message), redactions), RESULT_LIMIT).split()
+        )
+        console.print(
+            f"[green]<-[/] [bold]{name}[/] [dim]{escape(summary)}[/]",
+            highlight=False,
+        )
     return None
 
 
@@ -322,6 +333,7 @@ def _stream_once(
     config: dict[str, Any],
     redactions: tuple[str, ...],
     final: str | None,
+    console: Console,
 ) -> tuple[list[Any], str | None]:
     """跑一次流，收集中断和最后一个最终回答。"""
     pending: list[Any] = []
@@ -336,7 +348,7 @@ def _stream_once(
             if not isinstance(payload, dict):
                 continue
             for message in payload.get("messages", []) or []:
-                text = _print_progress(node, message, redactions)
+                text = _print_progress(node, message, redactions, console)
                 if text:
                     final = text
     return pending, final
@@ -363,6 +375,7 @@ def _decisions_for(
     decide: Callable[[dict[str, Any]], bool] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
+    console: Console,
 ) -> list[dict[str, str]]:
     """逐个动作询问决定，并在恢复前校验整批。"""
     decisions: list[dict[str, str]] = []
@@ -377,9 +390,13 @@ def _decisions_for(
             args = {}
 
         if show_actions and decide is not None:
-            print(f"[{index}/{len(actions)}] 需要批准：{name}", flush=True)
+            console.print(
+                f"[bold yellow]\\[{index}/{len(actions)}][/] "
+                f"[yellow]需要批准：[/][bold]{escape(name)}[/]",
+                highlight=False,
+            )
             for line in _format_action(name, args, redactions):
-                print(line, flush=True)
+                console.print(line, style="dim", markup=False, highlight=False)
 
         approved = False if decide is None else decide(action)
         if not isinstance(approved, bool):
@@ -388,9 +405,14 @@ def _decisions_for(
             )
 
         if decide is None:
-            print(f"rejected (non-interactive): {name}", flush=True)
+            console.print(
+                f"[red]rejected (non-interactive)[/]: {escape(name)}",
+                highlight=False,
+            )
         else:
-            print(f"{'approved' if approved else 'rejected'}: {name}", flush=True)
+            color = "green" if approved else "red"
+            word = "approved" if approved else "rejected"
+            console.print(f"[{color}]{word}[/]: {escape(name)}", highlight=False)
 
         decision = {"type": "approve" if approved else "reject"}
         if decide is None:
@@ -425,6 +447,7 @@ def _build_resume(
     decide: Callable[[dict[str, Any]], bool] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
+    console: Console,
 ) -> dict[str, dict[str, list[dict[str, str]]]]:
     """为所有待处理中断构造恢复映射。"""
     resume: dict[str, dict[str, list[dict[str, str]]]] = {}
@@ -436,6 +459,7 @@ def _build_resume(
             decide,
             show_actions,
             redactions,
+            console,
         )
         interrupt_id = getattr(interrupt, "id", None)
         if not isinstance(interrupt_id, str) or not interrupt_id:
@@ -461,8 +485,11 @@ def run(
     redactions: tuple[str, ...] = (),
     decide: Callable[[dict[str, Any]], bool] | None = None,
     show_actions: bool = True,
+    console: Console | None = None,
 ) -> str:
     """运行一次任务，遇到审批暂停时继续，直到拿到最终回答。"""
+    if console is None:
+        console = Console(soft_wrap=True, highlight=False, emoji=False)
     final: str | None = None
     # 每次运行重新扫描 skills，避免同 session 复用旧缓存。
     request: Any = {
@@ -471,11 +498,13 @@ def run(
     }
 
     while True:
-        pending, final = _stream_once(agent, request, config, redactions, final)
+        pending, final = _stream_once(
+            agent, request, config, redactions, final, console
+        )
         if not pending:
             break
 
-        resume = _build_resume(pending, decide, show_actions, redactions)
+        resume = _build_resume(pending, decide, show_actions, redactions, console)
         request = _resume_command(pending, resume)
 
     if not final:
