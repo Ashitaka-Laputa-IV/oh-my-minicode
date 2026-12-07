@@ -339,10 +339,11 @@ class FakeInput:
 
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
-    decider = cli._make_decider(False, False)
+    console = cli._make_console(io.StringIO())
+    decider = cli._make_decider(False, False, console)
     assert decider is None
 
-    auto = cli._make_decider(True, False)
+    auto = cli._make_decider(True, False, console)
     assert auto is not None
     assert auto({"name": "execute", "args": {}}) is True
 
@@ -354,7 +355,7 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
@@ -368,7 +369,7 @@ def test_tty_decider_rejects_other_answers(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -376,7 +377,7 @@ def test_tty_decider_rejects_other_answers(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -385,7 +386,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):

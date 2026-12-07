@@ -14,6 +14,8 @@ from rich.markup import escape
 from oh_my_minicode.agent import (
     GATED_TOOLS,
     ApprovalAborted,
+    _is_tty,
+    _make_console,
     build_agent,
     build_checkpointer,
     build_model,
@@ -103,26 +105,8 @@ def _export_trace(handle, resolved_path: Path) -> None:
         print(f"trace: export failed: {exc}", file=sys.stderr)
 
 
-def _is_tty(stream: Any) -> bool:
-    try:
-        return stream is not None and stream.isatty()
-    except (AttributeError, OSError, ValueError):
-        return False
-
-
 def _is_interactive() -> bool:
     return _is_tty(sys.stdin)
-
-
-def _make_console(stream: Any) -> Console:
-    """按实际流决定终端渲染，并关闭外部文本的改写。"""
-    return Console(
-        file=stream,
-        soft_wrap=True,
-        highlight=False,
-        emoji=False,
-        force_terminal=_is_tty(stream),
-    )
 
 
 def _print_final(text: str, console: Console) -> None:
@@ -134,14 +118,14 @@ def _print_final(text: str, console: Console) -> None:
     stream.flush()
 
 
-def _print_error(console: Console, exc: Exception) -> None:
-    console.print(f"[red]error:[/] {escape(str(exc))}", highlight=False)
+def _print_error(console: Console, message: str) -> None:
+    console.print(f"[red]error:[/] {escape(message)}", highlight=False)
 
 
 def _make_decider(
     auto_approve: bool,
     interactive: bool,
-    console: Console | None = None,
+    console: Console,
 ) -> Callable[[dict[str, Any]], bool] | None:
     if auto_approve:
         return lambda _action: True
@@ -149,9 +133,8 @@ def _make_decider(
         return None
 
     def decide(_action: dict[str, Any]) -> bool:
-        target = console or Console(soft_wrap=True, highlight=False, emoji=False)
         try:
-            target.print(
+            console.print(
                 "批准执行？[y/N] ", end="", markup=False, highlight=False
             )
             answer = sys.stdin.readline()
@@ -182,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = os.environ.get(KEY_ENV)
     if not api_key:
-        _print_error(err_console, RuntimeError(f"{KEY_ENV} is not set"))
+        _print_error(err_console, f"{KEY_ENV} is not set")
         return 2
 
     interactive = _is_interactive()
@@ -214,8 +197,8 @@ def main(argv: list[str] | None = None) -> int:
             _export_trace(trace_handle, path)
         return 0
     except KeyboardInterrupt:
-        _print_error(err_console, RuntimeError("interrupted"))
+        _print_error(err_console, "interrupted")
         return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
-        _print_error(err_console, exc)
+        _print_error(err_console, str(exc))
         return 1

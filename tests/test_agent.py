@@ -325,6 +325,34 @@ def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
     assert ":rocket:" in progress
 
 
+def test_progress_redacts_secret_straddling_truncation():
+    secret = "s" * 80
+    content = "x" * 950 + secret + "tail"
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [_tool_call("read_file", {"file_path": "/big"}, "c1")]}}
+            yield {
+                "tools": {
+                    "messages": [ToolMessage(content=content, tool_call_id="c1", name="read_file")]
+                }
+            }
+            yield {"model": {"messages": [_final()]}}
+
+    out = io.StringIO()
+    run_with_stdout(
+        FakeAgent(),
+        "read",
+        {"configurable": {"thread_id": "s"}},
+        out,
+        redactions=(secret,),
+    )
+
+    assert "<- read_file" in out.getvalue()
+    assert secret not in out.getvalue()
+    assert "s" * 20 not in out.getvalue()
+
+
 def test_run_truncates_long_results():
     long_text = "x" * 10_000
 

@@ -256,6 +256,29 @@ def _redact(value: str, secrets: tuple[str, ...]) -> str:
     return value
 
 
+def _redact_truncate(value: str, limit: int, secrets: tuple[str, ...]) -> str:
+    """先脱敏再截断；窗口覆盖跨过截断点的完整 secret。"""
+    window = limit + max((len(s) for s in secrets if s), default=1) - 1
+    return _truncate(_redact(value[:window], secrets), limit)
+
+
+def _is_tty(stream: Any) -> bool:
+    try:
+        return stream is not None and stream.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _make_console(stream: Any) -> Console:
+    return Console(
+        file=stream,
+        soft_wrap=True,
+        highlight=False,
+        emoji=False,
+        force_terminal=_is_tty(stream),
+    )
+
+
 def _preview(value: str, limit: int = APPROVAL_PREVIEW_LIMIT) -> str:
     if len(value) <= limit:
         return value
@@ -303,10 +326,11 @@ def _print_progress(
         tool_calls = getattr(message, "tool_calls", None) or []
         if tool_calls:
             for tool_call in tool_calls:
-                name = escape(str(tool_call.get("name", "tool")))
-                args = _truncate(
-                    _redact(_format_args(tool_call.get("args", {})), redactions),
+                name = escape(_redact(str(tool_call.get("name", "tool")), redactions))
+                args = _redact_truncate(
+                    _format_args(tool_call.get("args", {})),
                     ARG_LIMIT,
+                    redactions,
                 )
                 console.print(
                     f"[bold cyan]->[/] [bold]{name}[/] [dim]{escape(args)}[/]",
@@ -316,9 +340,9 @@ def _print_progress(
         text = _message_text(message).strip()
         return text or None
     if node == "tools":
-        name = escape(str(getattr(message, "name", None) or "tool"))
+        name = escape(_redact(str(getattr(message, "name", None) or "tool"), redactions))
         summary = " ".join(
-            _truncate(_redact(_message_text(message), redactions), RESULT_LIMIT).split()
+            _redact_truncate(_message_text(message), RESULT_LIMIT, redactions).split()
         )
         console.print(
             f"[green]<-[/] [bold]{name}[/] [dim]{escape(summary)}[/]",
@@ -489,7 +513,7 @@ def run(
 ) -> str:
     """运行一次任务，遇到审批暂停时继续，直到拿到最终回答。"""
     if console is None:
-        console = Console(soft_wrap=True, highlight=False, emoji=False)
+        console = _make_console(sys.stdout)
     final: str | None = None
     # 每次运行重新扫描 skills，避免同 session 复用旧缓存。
     request: Any = {
