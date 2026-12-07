@@ -7,10 +7,16 @@ from pathlib import Path
 from typing import Any
 
 import tracekit
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.markup import escape
 
 from oh_my_minicode.agent import (
     GATED_TOOLS,
     ApprovalAborted,
+    _is_tty,
+    _make_console,
+    _sanitize_display,
     build_agent,
     build_checkpointer,
     build_model,
@@ -72,14 +78,19 @@ def _flush_trace() -> None:
     autotrace.flush()
 
 
-def _export_trace(handle, resolved_path: Path) -> None:
+def _export_trace(
+    handle,
+    resolved_path: Path,
+    console: Console | None = None,
+) -> None:
     """把本次 Tracekit 记录导出到工作区 .omn/；失败只警告，不影响任务结果。"""
     # shortcut: `tracekit last` 取最新一条 run；并行会话同时跑时应改用 export --run <id>。
     out = resolved_path / ".omn" / "last.tkb"
+    if console is None:
+        console = _make_console(sys.stderr)
     try:
         _flush_trace()
         handle.close("omn finished")
-        print(f"trace: exporting to {out}", file=sys.stderr)
         result = subprocess.run(
             [sys.executable, "-m", "tracekit", "last", "-o", str(out)],
             capture_output=True,
@@ -88,28 +99,42 @@ def _export_trace(handle, resolved_path: Path) -> None:
             errors="replace",
             check=False,
         )
-        for text in (result.stdout, result.stderr):
-            if text:
-                print(text.rstrip(), file=sys.stderr)
-        if result.returncode != 0:
-            print(
-                f'trace: export failed (exit {result.returncode}); retry: tracekit last -o "{out}"',
-                file=sys.stderr,
+        if result.returncode == 0:
+            status = "已导出并校验" if "VERIFIED" in result.stdout else "已导出"
+            console.print(f"[green]trace: {status}到 {escape(str(out))}[/]")
+        else:
+            console.print(
+                f"[yellow]trace: 导出失败（exit {result.returncode}）；"
+                f'重试：tracekit last -o "{escape(str(out))}"[/]'
             )
     except Exception as exc:  # noqa: BLE001 - tracing must not fail the task
-        print(f"trace: export failed: {exc}", file=sys.stderr)
+        console.print(
+            f"[yellow]trace: 导出失败：{escape(_sanitize_display(str(exc)))}[/]"
+        )
 
 
 def _is_interactive() -> bool:
-    try:
-        return sys.stdin is not None and sys.stdin.isatty()
-    except (AttributeError, OSError, ValueError):
-        return False
+    return _is_tty(sys.stdin) and _is_tty(sys.stderr)
+
+
+def _print_final(text: str, console: Console) -> None:
+    text = _sanitize_display(text, keep_newlines=True)
+    if console.is_terminal:
+        console.print(Markdown(text))
+        return
+    stream = console.file
+    stream.write(text if text.endswith("\n") else f"{text}\n")
+    stream.flush()
+
+
+def _print_error(console: Console, message: str) -> None:
+    console.print(f"[red]error:[/] {escape(_sanitize_display(message))}")
 
 
 def _make_decider(
     auto_approve: bool,
     interactive: bool,
+    console: Console,
 ) -> Callable[[dict[str, Any]], bool] | None:
     if auto_approve:
         return lambda _action: True
@@ -118,7 +143,9 @@ def _make_decider(
 
     def decide(_action: dict[str, Any]) -> bool:
         try:
-            print("批准执行？[y/N] ", end="", flush=True)
+            console.print(
+                "批准执行？[y/N] ", end="", markup=False, highlight=False
+            )
             answer = sys.stdin.readline()
         except KeyboardInterrupt as exc:
             raise ApprovalAborted("approval aborted") from exc
@@ -135,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
+    out_console = _make_console(sys.stdout)
+    err_console = _make_console(sys.stderr)
 
     path = Path(args.path)
     if not path.is_absolute():
@@ -145,16 +174,16 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = os.environ.get(KEY_ENV)
     if not api_key:
-        print(f"error: {KEY_ENV} is not set", file=sys.stderr)
+        _print_error(err_console, f"{KEY_ENV} is not set")
         return 2
 
     interactive = _is_interactive()
     if not args.yes and not interactive:
-        print(
-            "非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。",
-            file=sys.stderr,
+        err_console.print(
+            "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
+            highlight=False,
         )
-    decide = _make_decider(args.yes, interactive)
+    decide = _make_decider(args.yes, interactive, err_console)
 
     try:
         trace_handle = None
@@ -170,15 +199,16 @@ def main(argv: list[str] | None = None) -> int:
                 redactions=(api_key,),
                 decide=decide,
                 show_actions=interactive and not args.yes,
+                console=out_console,
+                approval_console=err_console,
             )
-        print(final)
-        sys.stdout.flush()
+        _print_final(final, out_console)
         if trace_handle is not None:
-            _export_trace(trace_handle, path)
+            _export_trace(trace_handle, path, err_console)
         return 0
     except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
+        _print_error(err_console, "interrupted")
         return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
-        print(f"error: {exc}", file=sys.stderr)
+        _print_error(err_console, str(exc))
         return 1

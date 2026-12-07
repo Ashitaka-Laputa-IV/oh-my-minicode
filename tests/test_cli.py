@@ -1,8 +1,10 @@
+import io
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 from oh_my_minicode import cli
 from oh_my_minicode.agent import ApprovalAborted, NoFinalAnswerError
@@ -24,7 +26,7 @@ def _install_stubs(
         recorded.setdefault("instrument", []).append(name)
         return "handle"
 
-    def fake_export(handle: object, path: Path):
+    def fake_export(handle: object, path: Path, console: object = None):
         recorded.setdefault("export", []).append((handle, path))
 
     def fake_build_model(api_key: str, session: str):
@@ -50,12 +52,16 @@ def _install_stubs(
         redactions=(),
         decide=None,
         show_actions=True,
+        console=None,
+        approval_console=None,
     ) -> str:
         recorded["task"] = task
         recorded["config"] = config
         recorded["redactions"] = redactions
         recorded["decide"] = decide
         recorded["show_actions"] = show_actions
+        recorded["console"] = console
+        recorded["approval_console"] = approval_console
         if error is not None:
             raise error
         print(progress, end="")
@@ -87,6 +93,52 @@ def test_main_writes_progress_and_final(
     assert "export" not in recorded
 
 
+def test_print_final_renders_markdown_on_terminal():
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=True, width=80)
+
+    cli._print_final("# Head", console)
+
+    assert "Head" in buffer.getvalue()
+    assert "# Head" not in buffer.getvalue()
+
+
+def test_print_final_writes_raw_text_when_redirected():
+    buffer = io.StringIO()
+    console = cli._make_console(buffer)
+    text = ("x" * 200) + "\t:rocket:"
+
+    cli._print_final(text, console)
+
+    assert buffer.getvalue() == text + "\n"
+
+
+def test_print_final_escapes_terminal_control_characters():
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=True, width=80)
+
+    cli._print_final("hello\x1b[2Jworld\rnext", console)
+
+    output = buffer.getvalue()
+    assert "\x1b" not in output
+    assert "\\x1b" in output
+    assert "\\x0d" in output
+
+
+@pytest.mark.parametrize("variable", ["FORCE_COLOR", "TTY_COMPATIBLE"])
+def test_forced_terminal_env_does_not_mark_redirected_stream_as_terminal(
+    variable: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(variable, "1")
+    buffer = io.StringIO()
+    console = cli._make_console(buffer)
+
+    assert console.is_terminal is False
+    console.print("[red]x[/]", highlight=False)
+    assert "\x1b[" not in buffer.getvalue()
+
+
 def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     recorded = _install_stubs(monkeypatch)
 
@@ -105,6 +157,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["redactions"] == ("dummy",)
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
+    assert recorded["console"] is not None
     assert recorded["checkpointer"] == "saver"
     assert recorded["checkpointer_session"] == "custom"
     assert recorded["instrument"] == ["omn:custom"]
@@ -138,7 +191,33 @@ def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert command[:4] == [sys.executable, "-m", "tracekit", "last"]
     assert command[-2:] == ["-o", str(tmp_path / ".omn" / "last.tkb")]
     assert kwargs["capture_output"] is True
-    assert "VERIFIED" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "已导出并校验" in err
+    assert str(tmp_path / ".omn" / "last.tkb") in err
+    assert "VERIFIED" not in err
+
+
+def test_trace_export_finishes_after_final_answer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    order: list[str] = []
+    _install_stubs(monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_export_trace",
+        lambda handle, path, console=None: order.append("export"),
+    )
+    monkeypatch.setattr(
+        cli, "_print_final", lambda text, console: order.append("final")
+    )
+
+    code = cli.main(
+        ["--path", str(tmp_path), "--task", "hello", "--trace"]
+    )
+
+    assert code == 0
+    assert order == ["final", "export"]
 
 
 def test_export_trace_failure_only_warns(
@@ -159,8 +238,9 @@ def test_export_trace_failure_only_warns(
     cli._export_trace(Handle(), tmp_path)
 
     err = capsys.readouterr().err
-    assert "boom" in err
-    assert "export failed" in err
+    assert "导出失败" in err
+    assert "tracekit last -o" in err
+    assert "boom" not in err
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -239,6 +319,21 @@ def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     assert "error: boom" in captured.err
 
 
+def test_long_error_stays_single_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    message = "x" * 200
+    _install_stubs(monkeypatch, error=RuntimeError(message))
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"error: {message}" in err
+
+
 def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     _install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
 
@@ -285,12 +380,32 @@ class FakeInput:
         return self.value
 
 
+class FakeTtyStream:
+    def __init__(self, tty: bool):
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
+def test_interactive_requires_stdin_and_stderr_tty(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeTtyStream(True))
+    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(False))
+    assert cli._is_interactive() is False
+
+    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(True))
+    assert cli._is_interactive() is True
+
+
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
-    decider = cli._make_decider(False, False)
+    console = cli._make_console(io.StringIO())
+    decider = cli._make_decider(False, False, console)
     assert decider is None
 
-    auto = cli._make_decider(True, False)
+    auto = cli._make_decider(True, False, console)
     assert auto is not None
     assert auto({"name": "execute", "args": {}}) is True
 
@@ -302,12 +417,12 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
     captured = capsys.readouterr()
-    assert "批准执行？[y/N]" in captured.out
+    assert "批准执行？[y/N]" in captured.err
 
 
 @pytest.mark.parametrize("answer", ["\n", "n\n", "no\n", "all\n", "是\n"])
@@ -316,7 +431,7 @@ def test_tty_decider_rejects_other_answers(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -324,7 +439,7 @@ def test_tty_decider_rejects_other_answers(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -333,7 +448,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(False, True)
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -387,7 +502,7 @@ def test_interactive_main_wires_decider_and_actions(
     assert recorded["show_actions"] is True
     captured = capsys.readouterr()
     assert "final" in captured.out
-    assert "批准执行？[y/N]" in captured.out
+    assert "批准执行？[y/N]" in captured.err
 
 
 def test_keyboard_interrupt_exits_one(

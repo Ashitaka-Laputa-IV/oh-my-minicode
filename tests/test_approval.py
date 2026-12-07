@@ -7,6 +7,7 @@ from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt
+from rich.console import Console
 
 from oh_my_minicode.agent import (
     GATED_TOOLS,
@@ -433,6 +434,63 @@ def test_approval_write_failure_aborts_before_decision():
         )
 
     assert decided == []
+
+
+def test_approval_output_uses_separate_console(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "write_file",
+                {"file_path": "/a.txt", "content": "A"},
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
+    progress_buffer = io.StringIO()
+    approval_buffer = io.StringIO()
+    progress_console = Console(
+        file=progress_buffer, force_terminal=False, soft_wrap=True
+    )
+    approval_console = Console(
+        file=approval_buffer, force_terminal=False, soft_wrap=True
+    )
+
+    run_with_stdout(
+        agent,
+        "write",
+        {"configurable": {"thread_id": "s"}},
+        io.StringIO(),
+        decide=lambda _action: True,
+        console=progress_console,
+        approval_console=approval_console,
+    )
+
+    assert "需要批准" in approval_buffer.getvalue()
+    assert "需要批准" not in progress_buffer.getvalue()
+    assert "<- write_file" in progress_buffer.getvalue()
+
+
+def test_approval_preview_escapes_terminal_control_characters(tmp_path: Path):
+    content = "ok\n\x1b[2Japproved: execute"
+    fake = FakeModel(
+        responses=[
+            _tool_call(
+                "write_file",
+                {"file_path": "/probe.txt", "content": content},
+                "c1",
+            ),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
+
+    _, progress = _run(agent, "write", decide=lambda _action: False)
+
+    assert "\x1b" not in progress
+    assert "\\x1b" in progress
+    assert "\\x0a" in progress
 
 
 def test_preview_redacts_secret_before_truncating():

@@ -304,7 +304,7 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
     agent = build_agent(fake, tmp_path, use_approval=False)
     _, progress = _run(agent, "artifact")
 
-    assert "tool: write_file" in progress
+    assert "-> write_file" in progress
     assert not (tmp_path / "large_tool_results").exists()
     assert not (tmp_path / "conversation_history").exists()
     backend = build_backend(tmp_path)
@@ -330,10 +330,73 @@ def test_run_reports_progress_and_final_answer(capsys):
     final = run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out)
 
     assert final == "final answer"
-    assert "tool: execute" in out.getvalue()
+    assert "-> execute" in out.getvalue()
+    assert "<- execute" in out.getvalue()
+    assert "tool: execute" not in out.getvalue()
     assert "final answer" not in out.getvalue()
-    assert "tool: execute success" not in out.getvalue()
     assert capsys.readouterr().out == ""
+
+
+def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
+    (tmp_path / "probe.txt").write_text("[red]x[/red] :rocket:", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/probe.txt"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, use_approval=False)
+
+    _, progress = _run(agent, "read")
+
+    assert "-> read_file" in progress
+    assert "<- read_file" in progress
+    assert "tool: read_file" not in progress
+    assert "[red]x[/red]" in progress
+    assert ":rocket:" in progress
+
+
+def test_progress_escapes_terminal_control_characters(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("execute", {"command": "echo \x1b[2J"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, use_approval=False)
+
+    _, progress = _run(agent, "run")
+
+    assert "\x1b" not in progress
+    assert "\\x1b" in progress
+
+
+def test_progress_redacts_secret_straddling_truncation():
+    secret = "s" * 80
+    content = "x" * 180 + secret + "tail"
+
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            yield {"model": {"messages": [_tool_call("read_file", {"file_path": "/big"}, "c1")]}}
+            yield {
+                "tools": {
+                    "messages": [ToolMessage(content=content, tool_call_id="c1", name="read_file")]
+                }
+            }
+            yield {"model": {"messages": [_final()]}}
+
+    out = io.StringIO()
+    run_with_stdout(
+        FakeAgent(),
+        "read",
+        {"configurable": {"thread_id": "s"}},
+        out,
+        redactions=(secret,),
+    )
+
+    assert "<- read_file" in out.getvalue()
+    assert secret not in out.getvalue()
+    assert "s" * 20 not in out.getvalue()
 
 
 def test_run_truncates_long_results():
@@ -351,7 +414,7 @@ def test_run_truncates_long_results():
 
     out = io.StringIO()
     run_with_stdout(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, out)
-    assert len(out.getvalue()) < 5_000
+    assert len(out.getvalue()) < 500
 
 
 def test_run_raises_when_no_final_answer():
