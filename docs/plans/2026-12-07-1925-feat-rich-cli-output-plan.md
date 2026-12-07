@@ -32,8 +32,8 @@ execution: code
 
 **进度输出**
 
-- R1. 模型发起工具调用时输出一行 `-> <tool> <args>`：箭头和工具名高亮，参数暗色；保留现有 500 字符截断和 API key 脱敏。
-- R2. 工具返回时输出一行 `<- <tool> <summary>`：箭头绿色、工具名高亮、摘要暗色；摘要压成单行，保留现有 1000 字符截断和脱敏。
+- R1. 模型发起工具调用时输出一行 `-> <tool> <args>`：箭头和工具名高亮，参数暗色并做 JSON 语法高亮；参数展示截断到 160 字符，保留 API key 脱敏。
+- R2. 工具返回时输出一行 `<- <tool> <summary>`：箭头绿色、工具名高亮、摘要暗色；摘要压成单行并截断到 200 字符，保留脱敏。
 - R3. 审批提示使用 rich 着色（“需要批准”、参数与预览、决定结果），保留 `[i/N]`、字段名、预览截断、脱敏和 `批准执行？[y/N]` 的读取方式。
 - R4. 最终回答在终端用 Markdown 渲染；非终端（管道、重定向）直接输出原文，包括制表符和 emoji shortcode。
 
@@ -70,7 +70,7 @@ execution: code
 ### Key Technical Decisions
 
 - KTD1. **`Console` 在每次调用时创建，生命周期局部**（chosen over 模块级单例：不需要共享可变状态，也避免缓存的终端/颜色判断跨调用残留；rich 默认会动态读取 `sys.stdout`，`capsys` 和 `redirect_stdout` 两种捕获都有效）。
-- KTD2. **外部文本用 `markup=False`、`highlight=False`、`emoji=False`，非终端最终回答直接写流**（chosen over 直接拼 rich 标记或统一走 `Console.print`：工具参数常含 `[...]`，rich 还会替换 `:rocket:` 并展开制表符；非终端最终回答必须逐字保留）。
+- KTD2. **外部文本用 `markup=False` / `escape`，终端开启 highlight，保持 emoji shortcode 字面，非终端最终回答直接写流**（chosen over 直接拼 rich 标记或统一走 `Console.print`：工具参数常含 `[...]`；highlight 只加颜色，不改文本；非终端最终回答必须逐字保留）。
 - KTD3. **终端判断基于实际流并显式传 `force_terminal`**（chosen over 依赖 `Console.is_terminal`：`FORCE_COLOR` 或 `TTY_COMPATIBLE` 会让重定向输出被判成终端，破坏 R4）。
 
 ## Implementation Units
@@ -83,13 +83,13 @@ execution: code
 - **Files:** `pyproject.toml`, `uv.lock`, `src/oh_my_minicode/agent.py`, `tests/test_approval.py`, `tests/test_agent.py`
 - **Approach:**
   - 在 `pyproject.toml` 增加 `rich` 依赖，更新锁文件。
-  - 给 `run` 增加可选 `console: rich.console.Console` 参数；未传入时在调用内创建 `Console(soft_wrap=True, highlight=False, emoji=False)`（KTD1、KTD2），并把它传给 `_stream_once`、`_print_progress`、`_build_resume`、`_decisions_for`。
-  - `_print_progress` 的模型分支输出 `->` 行，工具分支输出 `<-` 行；工具结果把连续空白压成单行。沿用现有截断常量、`_redact` 和 `_truncate`。
+  - 给 `run` 增加可选 `console: rich.console.Console` 参数；未传入时在调用内创建 `Console(soft_wrap=True, highlight=True, emoji=False)`（KTD1、KTD2），并把它传给 `_stream_once`、`_print_progress`、`_build_resume`、`_decisions_for`。
+  - `_print_progress` 的模型分支输出 `->` 行，工具分支输出 `<-` 行；工具结果把连续空白压成单行。沿用 160/200 展示截断、`_redact` 和 `_truncate`。
   - 审批相关文本用 rich 着色，原始参数和预览用 `markup=False`；保留 `[i/N]`、`需要批准：`、`参数：`、`内容预览：`、`替换前：`、`替换后：`、`全部替换：`、`approved:`、`rejected:` 等现有文案（KTD2）。
 - **Patterns to follow:** `MiniCode/src/minicode/cli.py` 的 `print_update`、`ask_approval`；本仓库现有的 `_redact`、`_truncate`、`_preview`。
 - **Test scenarios:**
   - 工具调用渲染一行 `->`，包含工具名和参数 JSON；secret 仍被替换为 `[redacted]`。
-  - 多行工具结果渲染为一行 `<-`，换行变成空格，超过 1000 字符时带省略号。
+  - 多行工具结果渲染为一行 `<-`，换行变成空格，超过 200 字符时带省略号。
   - 参数或结果包含 `[red]x[/red]` 时按字面输出，不抛异常、不丢字符。
   - 两个待审批动作仍输出 `[1/2]`、`[2/2]` 和 `需要批准：`，批准与拒绝文案保持不变。
   - 非交互拒绝仍输出 `rejected (non-interactive): <tool>`。
@@ -105,7 +105,7 @@ execution: code
 - **Dependencies:** U1
 - **Files:** `src/oh_my_minicode/cli.py`, `tests/test_cli.py`
 - **Approach:**
-  - `main` 在调用时创建两个 `Console(soft_wrap=True, highlight=False, emoji=False)`：stdout Console 传给 `run`，stderr Console 用于提示和错误；按实际流传入 `force_terminal`（KTD1、KTD3）。
+  - `main` 在调用时创建两个 `Console(soft_wrap=True, highlight=True, emoji=False)`：stdout Console 传给 `run`，stderr Console 用于提示和错误；按实际流传入 `force_terminal`（KTD1、KTD3）。
   - 提取小的 `_print_final(text, console)`：实际 stdout 是终端时打印 `Markdown(text)`；否则把 `text` 原样写到 `console.file` 并补换行、flush，不经过 `Console.print`（KTD2、KTD3）。
   - `_make_decider` 接受可选 Console，提示用 `console.print(..., markup=False, end="")` 输出，仍用 `sys.stdin.readline` 读取；不传 Console 时在闭包内创建同样配置的 Console。
   - 错误和启动提示用 stderr Console 着色，保留 `error: <text>`、`非交互环境` 等现有文案、单行形态和退出码。

@@ -48,8 +48,8 @@ EXECUTE_DESCRIPTION = (
     "请使用主机路径或相对于工作区根目录的路径。"
 )
 
-ARG_LIMIT = 500
-RESULT_LIMIT = 1000
+ARG_LIMIT = 160
+RESULT_LIMIT = 200
 APPROVAL_PREVIEW_LIMIT = 2000
 GATED_TOOLS = ("execute", "write_file", "edit_file", "delete")
 
@@ -269,12 +269,13 @@ def _is_tty(stream: Any) -> bool:
 
 
 def _make_console(stream: Any) -> Console:
+    terminal = _is_tty(stream)
     return Console(
         file=stream,
         soft_wrap=True,
-        highlight=False,
+        highlight=True,
         emoji=False,
-        force_terminal=_is_tty(stream),
+        force_terminal=terminal,
     )
 
 
@@ -332,8 +333,7 @@ def _print_progress(
                     redactions,
                 )
                 console.print(
-                    f"[bold cyan]->[/] [bold]{name}[/] [dim]{escape(args)}[/]",
-                    highlight=False,
+                    f"[bold cyan]->[/] [bold]{name}[/] [dim]{escape(args)}[/]"
                 )
             return None
         text = _message_text(message).strip()
@@ -343,10 +343,7 @@ def _print_progress(
         summary = " ".join(
             _redact_truncate(_message_text(message), RESULT_LIMIT, redactions).split()
         )
-        console.print(
-            f"[green]<-[/] [bold]{name}[/] [dim]{escape(summary)}[/]",
-            highlight=False,
-        )
+        console.print(f"[green]<-[/] [bold]{name}[/] [dim]{escape(summary)}[/]")
     return None
 
 
@@ -415,11 +412,10 @@ def _decisions_for(
         if show_actions and decide is not None:
             console.print(
                 f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                f"[yellow]需要批准：[/][bold]{escape(name)}[/]",
-                highlight=False,
+                f"[yellow]需要批准：[/][bold]{escape(name)}[/]"
             )
             for line in _format_action(name, args, redactions):
-                console.print(line, style="dim", markup=False, highlight=False)
+                console.print(line, style="dim", markup=False)
 
         approved = False if decide is None else decide(action)
         if not isinstance(approved, bool):
@@ -428,14 +424,11 @@ def _decisions_for(
             )
 
         if decide is None:
-            console.print(
-                f"[red]rejected (non-interactive)[/]: {escape(name)}",
-                highlight=False,
-            )
+            console.print(f"[red]rejected (non-interactive)[/]: {escape(name)}")
         else:
             color = "green" if approved else "red"
             word = "approved" if approved else "rejected"
-            console.print(f"[{color}]{word}[/]: {escape(name)}", highlight=False)
+            console.print(f"[{color}]{word}[/]: {escape(name)}")
 
         decision = {"type": "approve" if approved else "reject"}
         if decide is None:

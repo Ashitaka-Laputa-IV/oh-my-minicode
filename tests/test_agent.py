@@ -327,7 +327,7 @@ def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
 
 def test_progress_redacts_secret_straddling_truncation():
     secret = "s" * 80
-    content = "x" * 950 + secret + "tail"
+    content = "x" * 180 + secret + "tail"
 
     class FakeAgent:
         def stream(self, *args: Any, **kwargs: Any):
@@ -368,7 +368,7 @@ def test_run_truncates_long_results():
 
     out = io.StringIO()
     run_with_stdout(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, out)
-    assert len(out.getvalue()) < 5_000
+    assert len(out.getvalue()) < 500
 
 
 def test_run_raises_when_no_final_answer():

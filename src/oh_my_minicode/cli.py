@@ -119,7 +119,7 @@ def _print_final(text: str, console: Console) -> None:
 
 
 def _print_error(console: Console, message: str) -> None:
-    console.print(f"[red]error:[/] {escape(message)}", highlight=False)
+    console.print(f"[red]error:[/] {escape(message)}")
 
 
 def _make_decider(
