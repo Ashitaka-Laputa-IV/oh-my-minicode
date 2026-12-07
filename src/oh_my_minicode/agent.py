@@ -257,9 +257,8 @@ def _redact(value: str, secrets: tuple[str, ...]) -> str:
 
 
 def _redact_truncate(value: str, limit: int, secrets: tuple[str, ...]) -> str:
-    """先脱敏再截断；窗口覆盖跨过截断点的完整 secret。"""
-    window = limit + max((len(s) for s in secrets if s), default=1) - 1
-    return _truncate(_redact(value[:window], secrets), limit)
+    """先脱敏再截断，避免 secret 跨过截断点时露出前缀。"""
+    return _truncate(_redact(value, secrets), limit)
 
 
 def _is_tty(stream: Any) -> bool:

@@ -111,10 +111,12 @@ def test_print_final_writes_raw_text_when_redirected():
     assert buffer.getvalue() == text + "\n"
 
 
-def test_forced_color_does_not_mark_redirected_stream_as_terminal(
+@pytest.mark.parametrize("variable", ["FORCE_COLOR", "TTY_COMPATIBLE"])
+def test_forced_terminal_env_does_not_mark_redirected_stream_as_terminal(
+    variable: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setenv(variable, "1")
     buffer = io.StringIO()
     console = cli._make_console(buffer)
 
