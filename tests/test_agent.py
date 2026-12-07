@@ -259,6 +259,7 @@ def test_shell_env_keeps_proxy_and_index_config(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("PIP_INDEX_URL", "https://mirror/simple")
     monkeypatch.setenv("UV_DEFAULT_INDEX", "https://mirror/simple")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "secret")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
 
     env = shell_env()
 
@@ -266,6 +267,7 @@ def test_shell_env_keeps_proxy_and_index_config(monkeypatch: pytest.MonkeyPatch)
     assert env["PIP_INDEX_URL"] == "https://mirror/simple"
     assert env["UV_DEFAULT_INDEX"] == "https://mirror/simple"
     assert "DEEPSEEK_API_KEY" not in env
+    assert "SSH_AUTH_SOCK" not in env
 
 
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
