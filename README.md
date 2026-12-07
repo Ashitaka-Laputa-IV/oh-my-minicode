@@ -25,9 +25,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 - `--session` 是会话名，默认 `default`。
 - `--yes` 自动批准需要审批的工具调用；只对本次运行有效。
 
-每次命令只跑一轮，过程中可以多次暂停等待审批。进度用 `->` 显示工具调用、`<-` 显示工具结果，参数和结果摘要暗色显示；审批提示着色；最终回答在终端按 Markdown 渲染。进度和最终回答写 stdout，审批提示、启动提示和错误写 stderr。
-
-管道或重定向时进度和最终回答不带 ANSI，最终回答按原文输出，包括制表符和 emoji shortcode。
+每次命令只跑一轮，过程中可以多次暂停等待审批。过程（工具名、参数、结果摘要）、审批提示和最终回答都直接输出。
 
 ## 工具审批
 
@@ -44,7 +42,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 
 一次暂停里有多个动作时，逐个问完才恢复；少一个决定就不提交。提示时按 Ctrl-C 或 EOF，会放弃本次调用，不执行受控工具，退出 1。
 
-审批提示会复用现有的 API key 脱敏，并把控制字符转成 `\xNN` 字面文本；预览仍可能被截断，其他凭据也不保证被隐藏。不要把审批提示当成数据防泄漏工具。
+审批提示会复用现有的 API key 脱敏，但预览可能被截断，控制字符不额外转义，其他凭据也不保证被隐藏。不要把审批提示当成数据防泄漏工具。
 
 ## 退出码
 
@@ -68,7 +66,7 @@ SQLite 里是明文对话，可能包含工具读到的内容和审批参数。�
 
 ## 可追溯记录
 
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），并在 stderr 打印一行导出状态；详细的工具调用校验留在 `.tkb`。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
+默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
@@ -82,7 +80,7 @@ tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
 
 ## 可追溯记录
 
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），并在 stderr 打印一行导出状态；详细的工具调用校验留在 `.tkb`。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
+默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
@@ -117,9 +115,13 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 `name` 必须和目录名一致，只能用小写字母、数字和连字符。每次 `omn` 运行都会重新扫描，同一个 session 里新增或修改的 skill 下次运行就生效。主 agent 和 general-purpose 子代理看到同一组 skills，并通过 `/skills/...` 虚拟路径读取。Skills 是仓库提供的指令，和 `AGENTS.md` 一样只在你信任的仓库里运行。
 
+## 上下文压缩
+
+`create_deep_agent` 默认在接近模型上下文上限时自动摘要旧消息，被压缩的历史会卸载到 `/conversation_history/` 后端。agent 另有 `compact_conversation` 工具，可在任务切换或长输出之后主动压缩，不必等到自动阈值；它不会关闭自动摘要。压缩会保留最近的消息，摘要以带 `summarization` 标记的 `HumanMessage` 出现在后续模型调用中。
+
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
+`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
 
 文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
