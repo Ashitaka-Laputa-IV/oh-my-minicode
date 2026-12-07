@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import tracekit
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.markup import escape
 
 from oh_my_minicode.agent import (
     GATED_TOOLS,
@@ -100,16 +103,45 @@ def _export_trace(handle, resolved_path: Path) -> None:
         print(f"trace: export failed: {exc}", file=sys.stderr)
 
 
-def _is_interactive() -> bool:
+def _is_tty(stream: Any) -> bool:
     try:
-        return sys.stdin is not None and sys.stdin.isatty()
+        return stream is not None and stream.isatty()
     except (AttributeError, OSError, ValueError):
         return False
+
+
+def _is_interactive() -> bool:
+    return _is_tty(sys.stdin)
+
+
+def _make_console(stream: Any) -> Console:
+    """按实际流决定终端渲染，并关闭外部文本的改写。"""
+    return Console(
+        file=stream,
+        soft_wrap=True,
+        highlight=False,
+        emoji=False,
+        force_terminal=_is_tty(stream),
+    )
+
+
+def _print_final(text: str, console: Console) -> None:
+    if console.is_terminal:
+        console.print(Markdown(text))
+        return
+    stream = console.file
+    stream.write(text if text.endswith("\n") else f"{text}\n")
+    stream.flush()
+
+
+def _print_error(console: Console, exc: Exception) -> None:
+    console.print(f"[red]error:[/] {escape(str(exc))}", highlight=False)
 
 
 def _make_decider(
     auto_approve: bool,
     interactive: bool,
+    console: Console | None = None,
 ) -> Callable[[dict[str, Any]], bool] | None:
     if auto_approve:
         return lambda _action: True
@@ -117,8 +149,11 @@ def _make_decider(
         return None
 
     def decide(_action: dict[str, Any]) -> bool:
+        target = console or Console(soft_wrap=True, highlight=False, emoji=False)
         try:
-            print("批准执行？[y/N] ", end="", flush=True)
+            target.print(
+                "批准执行？[y/N] ", end="", markup=False, highlight=False
+            )
             answer = sys.stdin.readline()
         except KeyboardInterrupt as exc:
             raise ApprovalAborted("approval aborted") from exc
@@ -135,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
+    out_console = _make_console(sys.stdout)
+    err_console = _make_console(sys.stderr)
 
     path = Path(args.path)
     if not path.is_absolute():
@@ -145,16 +182,16 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = os.environ.get(KEY_ENV)
     if not api_key:
-        print(f"error: {KEY_ENV} is not set", file=sys.stderr)
+        _print_error(err_console, RuntimeError(f"{KEY_ENV} is not set"))
         return 2
 
     interactive = _is_interactive()
     if not args.yes and not interactive:
-        print(
-            "非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。",
-            file=sys.stderr,
+        err_console.print(
+            "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
+            highlight=False,
         )
-    decide = _make_decider(args.yes, interactive)
+    decide = _make_decider(args.yes, interactive, out_console)
 
     try:
         trace_handle = None
@@ -170,15 +207,15 @@ def main(argv: list[str] | None = None) -> int:
                 redactions=(api_key,),
                 decide=decide,
                 show_actions=interactive and not args.yes,
+                console=out_console,
             )
-        print(final)
-        sys.stdout.flush()
+        _print_final(final, out_console)
         if trace_handle is not None:
             _export_trace(trace_handle, path)
         return 0
     except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
+        _print_error(err_console, RuntimeError("interrupted"))
         return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
-        print(f"error: {exc}", file=sys.stderr)
+        _print_error(err_console, exc)
         return 1

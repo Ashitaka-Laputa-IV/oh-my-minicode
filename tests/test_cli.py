@@ -1,8 +1,10 @@
+import io
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 from oh_my_minicode import cli
 from oh_my_minicode.agent import ApprovalAborted, NoFinalAnswerError
@@ -50,12 +52,14 @@ def _install_stubs(
         redactions=(),
         decide=None,
         show_actions=True,
+        console=None,
     ) -> str:
         recorded["task"] = task
         recorded["config"] = config
         recorded["redactions"] = redactions
         recorded["decide"] = decide
         recorded["show_actions"] = show_actions
+        recorded["console"] = console
         if error is not None:
             raise error
         print(progress, end="")
@@ -87,6 +91,38 @@ def test_main_writes_progress_and_final(
     assert "export" not in recorded
 
 
+def test_print_final_renders_markdown_on_terminal():
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=True, width=80)
+
+    cli._print_final("# Head", console)
+
+    assert "Head" in buffer.getvalue()
+    assert "# Head" not in buffer.getvalue()
+
+
+def test_print_final_writes_raw_text_when_redirected():
+    buffer = io.StringIO()
+    console = cli._make_console(buffer)
+    text = ("x" * 200) + "\t:rocket:"
+
+    cli._print_final(text, console)
+
+    assert buffer.getvalue() == text + "\n"
+
+
+def test_forced_color_does_not_mark_redirected_stream_as_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    buffer = io.StringIO()
+    console = cli._make_console(buffer)
+
+    assert console.is_terminal is False
+    console.print("[red]x[/]", highlight=False)
+    assert "\x1b[" not in buffer.getvalue()
+
+
 def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     recorded = _install_stubs(monkeypatch)
 
@@ -105,6 +141,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["redactions"] == ("dummy",)
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
+    assert recorded["console"] is not None
     assert recorded["checkpointer"] == "saver"
     assert recorded["checkpointer_session"] == "custom"
     assert recorded["instrument"] == ["omn:custom"]
@@ -237,6 +274,21 @@ def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     assert code == 1
     assert captured.out == ""
     assert "error: boom" in captured.err
+
+
+def test_long_error_stays_single_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    message = "x" * 200
+    _install_stubs(monkeypatch, error=RuntimeError(message))
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"error: {message}" in err
 
 
 def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
