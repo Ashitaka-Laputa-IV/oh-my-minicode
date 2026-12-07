@@ -4,6 +4,7 @@ import platform
 import re
 import sys
 import textwrap
+import unicodedata
 import uuid
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -261,6 +262,19 @@ def _redact_truncate(value: str, limit: int, secrets: tuple[str, ...]) -> str:
     return _truncate(_redact(value, secrets), limit)
 
 
+def _sanitize_display(value: str, *, keep_newlines: bool = False) -> str:
+    """把终端控制字符转成可见转义，防止模型文本伪造或清屏。"""
+    parts: list[str] = []
+    for char in value:
+        if (char == "\n" and keep_newlines) or char == "\t":
+            parts.append(char)
+        elif unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"}:
+            parts.append(f"\\x{ord(char):02x}")
+        else:
+            parts.append(char)
+    return "".join(parts)
+
+
 def _is_tty(stream: Any) -> bool:
     try:
         return stream is not None and stream.isatty()
@@ -326,11 +340,17 @@ def _print_progress(
         tool_calls = getattr(message, "tool_calls", None) or []
         if tool_calls:
             for tool_call in tool_calls:
-                name = escape(_redact(str(tool_call.get("name", "tool")), redactions))
-                args = _redact_truncate(
-                    _format_args(tool_call.get("args", {})),
-                    ARG_LIMIT,
-                    redactions,
+                name = escape(
+                    _sanitize_display(
+                        _redact(str(tool_call.get("name", "tool")), redactions)
+                    )
+                )
+                args = _sanitize_display(
+                    _redact_truncate(
+                        _format_args(tool_call.get("args", {})),
+                        ARG_LIMIT,
+                        redactions,
+                    )
                 )
                 console.print(
                     f"[bold cyan]->[/] [bold]{name}[/] [dim]{escape(args)}[/]"
@@ -339,9 +359,17 @@ def _print_progress(
         text = _message_text(message).strip()
         return text or None
     if node == "tools":
-        name = escape(_redact(str(getattr(message, "name", None) or "tool"), redactions))
-        summary = " ".join(
-            _redact_truncate(_message_text(message), RESULT_LIMIT, redactions).split()
+        name = escape(
+            _sanitize_display(
+                _redact(str(getattr(message, "name", None) or "tool"), redactions)
+            )
+        )
+        summary = _sanitize_display(
+            " ".join(
+                _redact_truncate(
+                    _message_text(message), RESULT_LIMIT, redactions
+                ).split()
+            )
         )
         console.print(f"[green]<-[/] [bold]{name}[/] [dim]{escape(summary)}[/]")
     return None
@@ -409,13 +437,16 @@ def _decisions_for(
         if not isinstance(args, dict):
             args = {}
 
+        display_name = escape(_sanitize_display(name))
         if show_actions and decide is not None:
             console.print(
                 f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                f"[yellow]需要批准：[/][bold]{escape(name)}[/]"
+                f"[yellow]需要批准：[/][bold]{display_name}[/]"
             )
             for line in _format_action(name, args, redactions):
-                console.print(line, style="dim", markup=False)
+                console.print(
+                    _sanitize_display(line), style="dim", markup=False
+                )
 
         approved = False if decide is None else decide(action)
         if not isinstance(approved, bool):
@@ -424,11 +455,13 @@ def _decisions_for(
             )
 
         if decide is None:
-            console.print(f"[red]rejected (non-interactive)[/]: {escape(name)}")
+            console.print(
+                f"[red]rejected (non-interactive)[/]: {display_name}"
+            )
         else:
             color = "green" if approved else "red"
             word = "approved" if approved else "rejected"
-            console.print(f"[{color}]{word}[/]: {escape(name)}")
+            console.print(f"[{color}]{word}[/]: {display_name}")
 
         decision = {"type": "approve" if approved else "reject"}
         if decide is None:
@@ -502,10 +535,13 @@ def run(
     decide: Callable[[dict[str, Any]], bool] | None = None,
     show_actions: bool = True,
     console: Console | None = None,
+    approval_console: Console | None = None,
 ) -> str:
     """运行一次任务，遇到审批暂停时继续，直到拿到最终回答。"""
     if console is None:
         console = _make_console(sys.stdout)
+    if approval_console is None:
+        approval_console = console
     final: str | None = None
     # 每次运行重新扫描 skills，避免同 session 复用旧缓存。
     request: Any = {
@@ -520,7 +556,9 @@ def run(
         if not pending:
             break
 
-        resume = _build_resume(pending, decide, show_actions, redactions, console)
+        resume = _build_resume(
+            pending, decide, show_actions, redactions, approval_console
+        )
         request = _resume_command(pending, resume)
 
     if not final:

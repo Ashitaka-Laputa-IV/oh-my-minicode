@@ -325,6 +325,21 @@ def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
     assert ":rocket:" in progress
 
 
+def test_progress_escapes_terminal_control_characters(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("execute", {"command": "echo \x1b[2J"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, use_approval=False)
+
+    _, progress = _run(agent, "run")
+
+    assert "\x1b" not in progress
+    assert "\\x1b" in progress
+
+
 def test_progress_redacts_secret_straddling_truncation():
     secret = "s" * 80
     content = "x" * 180 + secret + "tail"

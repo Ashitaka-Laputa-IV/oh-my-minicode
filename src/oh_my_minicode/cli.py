@@ -16,6 +16,7 @@ from oh_my_minicode.agent import (
     ApprovalAborted,
     _is_tty,
     _make_console,
+    _sanitize_display,
     build_agent,
     build_checkpointer,
     build_model,
@@ -106,10 +107,11 @@ def _export_trace(handle, resolved_path: Path) -> None:
 
 
 def _is_interactive() -> bool:
-    return _is_tty(sys.stdin)
+    return _is_tty(sys.stdin) and _is_tty(sys.stderr)
 
 
 def _print_final(text: str, console: Console) -> None:
+    text = _sanitize_display(text, keep_newlines=True)
     if console.is_terminal:
         console.print(Markdown(text))
         return
@@ -119,7 +121,7 @@ def _print_final(text: str, console: Console) -> None:
 
 
 def _print_error(console: Console, message: str) -> None:
-    console.print(f"[red]error:[/] {escape(message)}")
+    console.print(f"[red]error:[/] {escape(_sanitize_display(message))}")
 
 
 def _make_decider(
@@ -174,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
             highlight=False,
         )
-    decide = _make_decider(args.yes, interactive, out_console)
+    decide = _make_decider(args.yes, interactive, err_console)
 
     try:
         trace_handle = None
@@ -191,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
                 decide=decide,
                 show_actions=interactive and not args.yes,
                 console=out_console,
+                approval_console=err_console,
             )
         if trace_handle is not None:
             _export_trace(trace_handle, path)

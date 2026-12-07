@@ -22,7 +22,7 @@ execution: code
 
 ### Summary
 
-把 `omn` 的纯文本进度换成 MiniCode 风格的 rich 输出：工具调用 `->`、工具结果 `<-`、彩色审批、终端内渲染的 Markdown 最终回答。进度、审批和最终回答仍写 stdout；启动提示和错误仍写 stderr。审批、退出码和安全边界不变。
+把 `omn` 的纯文本进度换成 MiniCode 风格的 rich 输出：工具调用 `->`、工具结果 `<-`、彩色审批、终端内渲染的 Markdown 最终回答。进度和最终回答写 stdout；审批提示、启动提示和错误写 stderr。审批、退出码和脱敏边界不变。
 
 ### Problem Frame
 
@@ -34,18 +34,18 @@ execution: code
 
 - R1. 模型发起工具调用时输出一行 `-> <tool> <args>`：箭头和工具名高亮，参数暗色并做 JSON 语法高亮；参数展示截断到 160 字符，保留 API key 脱敏。
 - R2. 工具返回时输出一行 `<- <tool> <summary>`：箭头绿色、工具名高亮、摘要暗色；摘要压成单行并截断到 200 字符，保留脱敏。
-- R3. 审批提示使用 rich 着色（“需要批准”、参数与预览、决定结果），保留 `[i/N]`、字段名、预览截断、脱敏和 `批准执行？[y/N]` 的读取方式。
+- R3. 审批提示和决定写 stderr，使用 rich 着色（“需要批准”、参数与预览、决定结果），保留 `[i/N]`、字段名、预览截断、脱敏和 `批准执行？[y/N]` 的读取方式；模型/工具文本先转义控制字符。
 - R4. 最终回答在终端用 Markdown 渲染；非终端（管道、重定向）直接输出原文，包括制表符和 emoji shortcode。
 
 **错误与兼容性**
 
 - R5. 启动提示和错误信息使用 rich 着色，文本内容、stderr 去向和退出码不变。
-- R6. 进度、审批和最终回答继续写 stdout，启动提示和错误继续写 stderr；不新增 stderr 进度分流、REPL、thinking 输出或 CLI 参数。
+- R6. 进度和最终回答写 stdout，审批提示、启动提示和错误写 stderr；不新增进度分流、REPL、thinking 输出或 CLI 参数。
 - R7. 进度、审批、错误和非终端最终回答里的模型/工具文本不得被当作 rich 标记解析；方括号和 emoji shortcode 按原样显示。终端最终回答是例外，按 R4 渲染 Markdown。
 
 ### Key Decisions
 
-- KD1. **保留现有输出流向**（chosen over MiniCode 的进度走 stderr：现有脚本和测试按 stdout 读取进度与最终回答，分流会改变 CLI 契约，且本次没有要求）。Governs R6.
+- KD1. **保留进度和最终回答的 stdout 流向，审批提示改走 stderr**（chosen over 审批继续写 stdout：stdout 被管道时提示不可见却会阻塞输入；也 chosen over MiniCode 的全部进度走 stderr：现有脚本按 stdout 读取进度）。Governs R6.
 - KD2. **进度行从 `tool:` 改为 `->` / `<-` 是本次有意的呈现变更**（chosen over 保留旧前缀或增加兼容模式：请求就是复刻 MiniCode 的输出，兼容层会新增无人要求的复杂度）。保留的契约是流向、审批、退出码和重定向时的原文回答，不包含旧进度行前缀。Governs R1, R2.
 
 ### Success Criteria
@@ -85,7 +85,7 @@ execution: code
   - 在 `pyproject.toml` 增加 `rich` 依赖，更新锁文件。
   - 给 `run` 增加可选 `console: rich.console.Console` 参数；未传入时在调用内创建 `Console(soft_wrap=True, highlight=True, emoji=False)`（KTD1、KTD2），并把它传给 `_stream_once`、`_print_progress`、`_build_resume`、`_decisions_for`。
   - `_print_progress` 的模型分支输出 `->` 行，工具分支输出 `<-` 行；工具结果把连续空白压成单行。沿用 160/200 展示截断、`_redact` 和 `_truncate`。
-  - 审批相关文本用 rich 着色，原始参数和预览用 `markup=False`；保留 `[i/N]`、`需要批准：`、`参数：`、`内容预览：`、`替换前：`、`替换后：`、`全部替换：`、`approved:`、`rejected:` 等现有文案（KTD2）。
+  - 审批相关文本用 rich 着色，原始参数和预览用 `markup=False`；模型/工具文本先经 `_sanitize_display` 把控制字符转成 `\xNN`，保留 `[i/N]`、`需要批准：`、`参数：`、`内容预览：`、`替换前：`、`替换后：`、`全部替换：`、`approved:`、`rejected:` 等现有文案（KTD2）。
 - **Patterns to follow:** `MiniCode/src/minicode/cli.py` 的 `print_update`、`ask_approval`；本仓库现有的 `_redact`、`_truncate`、`_preview`。
 - **Test scenarios:**
   - 工具调用渲染一行 `->`，包含工具名和参数 JSON；secret 仍被替换为 `[redacted]`。
@@ -105,9 +105,9 @@ execution: code
 - **Dependencies:** U1
 - **Files:** `src/oh_my_minicode/cli.py`, `tests/test_cli.py`
 - **Approach:**
-  - `main` 在调用时创建两个 `Console(soft_wrap=True, highlight=True, emoji=False)`：stdout Console 传给 `run`，stderr Console 用于提示和错误；按实际流传入 `force_terminal`（KTD1、KTD3）。
-  - 提取小的 `_print_final(text, console)`：实际 stdout 是终端时打印 `Markdown(text)`；否则把 `text` 原样写到 `console.file` 并补换行、flush，不经过 `Console.print`（KTD2、KTD3）。
-  - `_make_decider` 接受可选 Console，提示用 `console.print(..., markup=False, end="")` 输出，仍用 `sys.stdin.readline` 读取；不传 Console 时在闭包内创建同样配置的 Console。
+  - `main` 在调用时创建两个 `Console(soft_wrap=True, highlight=True, emoji=False)`：stdout Console 传给 `run` 的 `console`，stderr Console 传给 `approval_console` 并用于提示和错误；按实际流传入 `force_terminal`（KTD1、KTD3）。
+  - 提取小的 `_print_final(text, console)`：先转义控制字符，再在实际 stdout 是终端时打印 `Markdown(text)`；否则写到 `console.file` 并补换行、flush，不经过 `Console.print`（KTD2、KTD3）。
+  - `_make_decider` 接收 stderr Console，提示用 `console.print(..., markup=False, end="")` 输出，仍用 `sys.stdin.readline` 读取；`_is_interactive` 同时要求 stdin 和 stderr 是 TTY，避免 stdout 被管道时提示不可见却阻塞。
   - 错误和启动提示用 stderr Console 着色，保留 `error: <text>`、`非交互环境` 等现有文案、单行形态和退出码。
   - 更新测试替身的 `run` 签名，接收并记录传入的 Console。
 - **Patterns to follow:** `MiniCode/src/minicode/cli.py` 的 `print_final`、`print_error`；本仓库现有 `_is_interactive` 和 `_make_decider`。
@@ -117,7 +117,9 @@ execution: code
   - `FORCE_COLOR=1` 或 `TTY_COMPATIBLE=1` 且输出被重定向时，仍按非终端处理，不输出 ANSI。
   - 非终端最终回答里的制表符和 `:rocket:` 保持原样。
   - `main` 把 Console 传给 `run`，现有进度与最终回答断言仍通过。
-  - 交互审批提示仍显示 `批准执行？[y/N]`，`y` 批准，其他输入拒绝。
+  - 交互审批提示仍显示 `批准执行？[y/N]`，写 stderr，`y` 批准，其他输入拒绝。
+  - stdin 是 TTY、stderr 是管道时按非交互处理，不读 stdin，受控工具被拒绝。
+  - 审批预览里的换行和 ANSI 序列转成 `\x0a` / `\x1b` 字面文本，不能伪造 CLI 行。
   - 运行异常仍输出单行 `error: <text>` 到 stderr，长错误不折行，退出码 1。
 - **Verification:** `tests/test_cli.py` 与 `tests/test_approval.py` 全部通过。
 
@@ -127,7 +129,7 @@ execution: code
 - **Requirements:** R4, R6
 - **Dependencies:** U1, U2
 - **Files:** `README.md`
-- **Approach:** 改写“每次命令只跑一轮……”一段，说明 `->` / `<-` 进度、审批着色、终端 Markdown 与管道原文；明确进度、审批和最终回答写 stdout，启动提示和错误仍写 stderr，旧 `tool:` 前缀已被箭头取代。
+- **Approach:** 改写“每次命令只跑一轮……”一段，说明 `->` / `<-` 进度、审批着色、终端 Markdown 与管道原文；明确进度和最终回答写 stdout，审批提示、启动提示和错误写 stderr，旧 `tool:` 前缀已被箭头取代。
 - **Test expectation:** none -- 纯文档改动，不影响运行行为。
 - **Verification:** README 描述与实现一致。
 

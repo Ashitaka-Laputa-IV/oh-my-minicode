@@ -53,6 +53,7 @@ def _install_stubs(
         decide=None,
         show_actions=True,
         console=None,
+        approval_console=None,
     ) -> str:
         recorded["task"] = task
         recorded["config"] = config
@@ -60,6 +61,7 @@ def _install_stubs(
         recorded["decide"] = decide
         recorded["show_actions"] = show_actions
         recorded["console"] = console
+        recorded["approval_console"] = approval_console
         if error is not None:
             raise error
         print(progress, end="")
@@ -109,6 +111,18 @@ def test_print_final_writes_raw_text_when_redirected():
     cli._print_final(text, console)
 
     assert buffer.getvalue() == text + "\n"
+
+
+def test_print_final_escapes_terminal_control_characters():
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=True, width=80)
+
+    cli._print_final("hello\x1b[2Jworld\rnext", console)
+
+    output = buffer.getvalue()
+    assert "\x1b" not in output
+    assert "\\x1b" in output
+    assert "\\x0d" in output
 
 
 @pytest.mark.parametrize("variable", ["FORCE_COLOR", "TTY_COMPATIBLE"])
@@ -360,6 +374,25 @@ class FakeInput:
         return self.value
 
 
+class FakeTtyStream:
+    def __init__(self, tty: bool):
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
+def test_interactive_requires_stdin_and_stderr_tty(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeTtyStream(True))
+    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(False))
+    assert cli._is_interactive() is False
+
+    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(True))
+    assert cli._is_interactive() is True
+
+
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
     console = cli._make_console(io.StringIO())
@@ -378,12 +411,12 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
     captured = capsys.readouterr()
-    assert "批准执行？[y/N]" in captured.out
+    assert "批准执行？[y/N]" in captured.err
 
 
 @pytest.mark.parametrize("answer", ["\n", "n\n", "no\n", "all\n", "是\n"])
@@ -392,7 +425,7 @@ def test_tty_decider_rejects_other_answers(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -400,7 +433,7 @@ def test_tty_decider_rejects_other_answers(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -409,7 +442,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stdout))
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -463,7 +496,7 @@ def test_interactive_main_wires_decider_and_actions(
     assert recorded["show_actions"] is True
     captured = capsys.readouterr()
     assert "final" in captured.out
-    assert "批准执行？[y/N]" in captured.out
+    assert "批准执行？[y/N]" in captured.err
 
 
 def test_keyboard_interrupt_exits_one(
