@@ -14,6 +14,7 @@ from rich.markup import escape
 from oh_my_minicode.agent import (
     GATED_TOOLS,
     ApprovalAborted,
+    InvalidApprovalRequestError,
     _is_tty,
     _make_console,
     _sanitize_display,
@@ -29,7 +30,7 @@ KEY_ENV = "OPENCODE_GO_API_KEY"
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omn",
-        description="在工作区中运行一次性代码代理。",
+        description="在工作区中运行代码代理（一次性任务或交互式 REPL）。",
         epilog=(
             f"运行前请设置 {KEY_ENV}。"
             "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
@@ -37,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝，--yes 自动批准。"
+            "-i/--interactive 与 --task 二选一；REPL 里 /help 查看命令，/exit 退出。"
             "退出码：0 有最终回答，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
@@ -60,7 +62,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="自动批准需要审批的工具调用；只对本次运行有效。",
     )
-    parser.add_argument("--task", required=True, help="要执行的任务。")
+    task = parser.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task", help="要执行的任务。")
+    task.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="启动交互式 REPL；与 --task 二选一。",
+    )
     return parser
 
 
@@ -158,6 +167,64 @@ def _make_decider(
     return decide
 
 
+def _try_reset(reset: Callable[[], None], console: Console) -> bool:
+    """重置当前会话；失败只报告，不结束 REPL。"""
+    try:
+        reset()
+    except Exception as exc:  # noqa: BLE001 - REPL must survive a failed reset
+        _print_error(console, f"重置会话失败：{exc}")
+        return False
+    return True
+
+
+def _repl(
+    run_turn: Callable[[str], str],
+    reset: Callable[[], None],
+    output: Console,
+    error: Console,
+) -> int:
+    """运行交互式会话，直到 /exit、/quit 或 EOF。"""
+    output.print("[bold]交互模式[/] [dim]输入 /help 查看命令，/exit 退出。[/]")
+    while True:
+        try:
+            task = output.input("[bold cyan]omn>[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            output.print()
+            return 0
+        if not task:
+            continue
+        if task in {"/exit", "/quit"}:
+            return 0
+        if task == "/help":
+            output.print("[dim]命令：/help、/reset、/exit、/quit[/]")
+            continue
+        if task == "/reset":
+            if _try_reset(reset, error):
+                output.print("[dim]已清空当前会话历史。[/]")
+            continue
+
+        try:
+            final = run_turn(task)
+        except KeyboardInterrupt:
+            if _try_reset(reset, error):
+                error.print("[yellow]已中断，当前会话历史已清空。[/]")
+            else:
+                error.print("[yellow]已中断。[/]")
+            continue
+        except (ApprovalAborted, InvalidApprovalRequestError) as exc:
+            reset_ok = _try_reset(reset, error)
+            _print_error(error, str(exc))
+            if reset_ok:
+                error.print("[yellow]审批中止，当前会话历史已清空。[/]")
+            continue
+        except Exception as exc:  # noqa: BLE001 - REPL must survive a failed turn
+            _print_error(error, str(exc))
+            error.print("[dim]本轮失败；如果下一轮状态异常，输入 /reset。[/]")
+            continue
+
+        _print_final(final, output)
+
+
 def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
@@ -177,35 +244,50 @@ def main(argv: list[str] | None = None) -> int:
         _print_error(err_console, f"{KEY_ENV} is not set")
         return 2
 
-    interactive = _is_interactive()
-    if not args.yes and not interactive:
+    tty = _is_interactive()
+    if args.interactive and not tty:
+        parser.error("-i/--interactive requires a terminal on stdin and stderr")
+    if not args.yes and not tty:
         err_console.print(
             "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
             highlight=False,
         )
-    decide = _make_decider(args.yes, interactive, err_console)
+    decide = _make_decider(args.yes, tty, err_console)
 
     try:
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
         model = build_model(api_key, args.session)
+        config = {"configurable": {"thread_id": args.session}, "recursion_limit": 100}
         with build_checkpointer(path, args.session) as checkpointer:
             agent = build_agent(model, path, checkpointer=checkpointer)
-            final = run(
-                agent,
-                args.task,
-                {"configurable": {"thread_id": args.session}, "recursion_limit": 100},
-                redactions=(api_key,),
-                decide=decide,
-                show_actions=interactive and not args.yes,
-                console=out_console,
-                approval_console=err_console,
-            )
-        _print_final(final, out_console)
+
+            def run_turn(task: str) -> str:
+                return run(
+                    agent,
+                    task,
+                    config,
+                    redactions=(api_key,),
+                    decide=decide,
+                    show_actions=tty and not args.yes,
+                    console=out_console,
+                    approval_console=err_console,
+                )
+
+            if args.task is not None:
+                _print_final(run_turn(args.task), out_console)
+                code = 0
+            else:
+                code = _repl(
+                    run_turn,
+                    lambda: checkpointer.delete_thread(args.session),
+                    out_console,
+                    err_console,
+                )
         if trace_handle is not None:
             _export_trace(trace_handle, path, err_console)
-        return 0
+        return code
     except KeyboardInterrupt:
         _print_error(err_console, "interrupted")
         return 1
