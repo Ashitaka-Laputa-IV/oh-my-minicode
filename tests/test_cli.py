@@ -197,7 +197,7 @@ def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert "VERIFIED" not in err
 
 
-def test_trace_export_finishes_before_final_answer(
+def test_trace_export_finishes_after_final_answer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -217,7 +217,7 @@ def test_trace_export_finishes_before_final_answer(
     )
 
     assert code == 0
-    assert order == ["export", "final"]
+    assert order == ["final", "export"]
 
 
 def test_export_trace_failure_only_warns(
