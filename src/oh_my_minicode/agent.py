@@ -35,21 +35,27 @@ BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 USER_AGENT = "oh-my-minicode/0.1"
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
+# 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
 SHELL_ENV_ALLOWLIST = {
+    "ALL_PROXY",
     "ALLUSERSPROFILE",
     "APPDATA",
     "COMSPEC",
     "HOME",
     "HOMEDRIVE",
     "HOMEPATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
     "LANG",
     "LC_ALL",
     "LOCALAPPDATA",
     "LOGONSERVER",
+    "NO_PROXY",
     "NUMBER_OF_PROCESSORS",
     "OS",
     "PATH",
     "PATHEXT",
+    "PIP_INDEX_URL",
     "PROCESSOR_ARCHITECTURE",
     "PROGRAMDATA",
     "PROGRAMFILES",
@@ -68,6 +74,8 @@ SHELL_ENV_ALLOWLIST = {
     "USERNAME",
     "USERPROFILE",
     "UV_CACHE_DIR",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
     "UV_PROJECT_ENVIRONMENT",
     "VIRTUAL_ENV",
     "WINDIR",

@@ -20,6 +20,7 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
+    shell_env,
 )
 
 
@@ -251,6 +252,20 @@ def test_execute_uses_allowlisted_environment_and_working_directory(
     assert str(tmp_path) in progress
     assert "omn-test" in progress
     assert "ENV-OK" not in progress
+
+
+def test_shell_env_keeps_proxy_and_index_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy:7890")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror/simple")
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://mirror/simple")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "secret")
+
+    env = shell_env()
+
+    assert env["HTTP_PROXY"] == "http://proxy:7890"
+    assert env["PIP_INDEX_URL"] == "https://mirror/simple"
+    assert env["UV_DEFAULT_INDEX"] == "https://mirror/simple"
+    assert "DEEPSEEK_API_KEY" not in env
 
 
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
