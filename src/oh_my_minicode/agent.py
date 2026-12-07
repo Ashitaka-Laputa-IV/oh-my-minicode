@@ -24,6 +24,7 @@ from deepagents.backends import (
     LocalShellBackend,
     StateBackend,
 )
+from deepagents.middleware.summarization import create_summarization_tool_middleware
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
@@ -195,6 +196,8 @@ def build_agent(
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
+    # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
+    compact = create_summarization_tool_middleware(model, backend)
     system_prompt = build_system_prompt(resolved_path)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
@@ -244,7 +247,7 @@ def build_agent(
                 mode="deny",
             ),
         ],
-        middleware=[memory, shell_policy],
+        middleware=[memory, shell_policy, compact],
         skills=skills,
         subagents=[subagent],
         interrupt_on=_approval_gate() if use_approval else None,

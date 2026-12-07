@@ -115,6 +115,10 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 `name` 必须和目录名一致，只能用小写字母、数字和连字符。每次 `omn` 运行都会重新扫描，同一个 session 里新增或修改的 skill 下次运行就生效。主 agent 和 general-purpose 子代理看到同一组 skills，并通过 `/skills/...` 虚拟路径读取。Skills 是仓库提供的指令，和 `AGENTS.md` 一样只在你信任的仓库里运行。
 
+## 上下文压缩
+
+`create_deep_agent` 默认在接近模型上下文上限时自动摘要旧消息，被压缩的历史会卸载到 `/conversation_history/` 后端。agent 另有 `compact_conversation` 工具，可在任务切换或长输出之后主动压缩，不必等到自动阈值；它不会关闭自动摘要。压缩会保留最近的消息，摘要以带 `summarization` 标记的 `HumanMessage` 出现在后续模型调用中。
+
 ## 安全边界
 
 `execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。

@@ -84,6 +84,15 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
     assert {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"} <= names
 
 
+def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path, use_approval=False)
+    _run(agent, "hello")
+
+    names = {_tool_name(tool) for tool in fake.bound_tools}
+    assert "compact_conversation" in names
+
+
 def test_execute_description_describes_host_shell(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
     agent = build_agent(fake, tmp_path, use_approval=False)
