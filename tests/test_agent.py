@@ -224,8 +224,11 @@ def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
     assert "SENTINEL-B" in progress
 
 
-def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_execute_uses_allowlisted_environment_and_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setenv("OMN_TEST_SENTINEL", "ENV-OK")
+    monkeypatch.setenv("LANG", "omn-test")
     fake = FakeModel(
         responses=[
             _tool_call(
@@ -233,7 +236,8 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
                 {
                     "command": (
                         "python -c \"print(__import__('os').getcwd(), "
-                        "__import__('os').environ.get('OMN_TEST_SENTINEL'))\""
+                        "__import__('os').environ.get('OMN_TEST_SENTINEL'), "
+                        "__import__('os').environ.get('LANG'))\""
                     )
                 },
                 "c1",
@@ -245,7 +249,8 @@ def test_execute_inherits_environment_and_working_directory(tmp_path: Path, monk
     _, progress = _run(agent, "environment")
 
     assert str(tmp_path) in progress
-    assert "ENV-OK" in progress
+    assert "omn-test" in progress
+    assert "ENV-OK" not in progress
 
 
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
