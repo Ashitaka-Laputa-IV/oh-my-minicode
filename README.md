@@ -117,7 +117,7 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，继承你的环境（包括 API key）。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
+`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
 
 文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
 
