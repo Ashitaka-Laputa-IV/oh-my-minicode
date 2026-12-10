@@ -5,17 +5,21 @@ from typing import Any
 import pytest
 from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import Command, Interrupt
+from langgraph.types import Command, Interrupt, interrupt
 from rich.console import Console
 
 from oh_my_minicode.agent import (
     GATED_TOOLS,
     ApprovalAborted,
     InvalidApprovalRequestError,
+    _build_resume,
+    _resume_command,
     build_agent,
     build_checkpointer,
 )
+from oh_my_minicode.mcp import _sync_tool
 
 
 def test_build_agent_gates_side_effect_tools(tmp_path: Path):
@@ -24,6 +28,114 @@ def test_build_agent_gates_side_effect_tools(tmp_path: Path):
 
     assert "HumanInTheLoopMiddleware.after_model" in agent.get_graph().nodes
     assert set(GATED_TOOLS) == {"execute", "write_file", "edit_file", "delete"}
+
+
+def test_mcp_tool_pauses_for_approval(tmp_path: Path):
+    def echo(text: str = "") -> str:
+        return f"echo:{text}"
+
+    tool = StructuredTool.from_function(echo, name="srv_echo", description="echo")
+    fake = FakeModel(responses=[_tool_call("srv_echo", {"text": "hi"}, "c1"), _final()])
+    agent = build_agent(
+        fake,
+        tmp_path,
+        checkpointer=InMemorySaver(),
+        extra_tools=[tool],
+    )
+    seen: list[str] = []
+
+    def decide(action: dict[str, Any]) -> bool:
+        seen.append(action["name"])
+        return False
+
+    final, _ = _run(agent, "probe", decide=decide)
+
+    assert final == "done"
+    assert seen == ["srv_echo"]
+
+
+def test_mcp_elicitation_is_declined():
+    pending = [
+        Interrupt(
+            value={
+                "type": "mcp_elicitation",
+                "tool_name": "srv_ask",
+                "requests": [{"key": "k1"}, {"key": "k2"}],
+            },
+            id="i1",
+        )
+    ]
+    console = Console(file=io.StringIO())
+
+    resume = _build_resume(pending, None, True, (), console)
+
+    assert resume == {
+        "i1": {
+            "responses": {
+                "k1": {"action": "decline"},
+                "k2": {"action": "decline"},
+            }
+        }
+    }
+    assert _resume_command(pending, resume).resume == resume["i1"]
+
+
+def test_mcp_elicitation_is_declined_through_tool(tmp_path: Path):
+    async def ask(text: str = ""):
+        answer = interrupt(
+            {
+                "type": "mcp_elicitation",
+                "tool_name": "srv_ask",
+                "requests": [{"key": "k1"}],
+            }
+        )
+        return [{"type": "text", "text": f"resumed:{answer}"}], None
+
+    tool = StructuredTool.from_function(
+        coroutine=ask,
+        name="srv_ask",
+        description="ask",
+        response_format="content_and_artifact",
+    )
+    fake = FakeModel(responses=[_tool_call("srv_ask", {}, "c1"), _final()])
+    agent = build_agent(
+        fake,
+        tmp_path,
+        checkpointer=InMemorySaver(),
+        use_approval=False,
+        extra_tools=[_sync_tool(tool)],
+    )
+
+    final, progress = _run(agent, "ask")
+
+    assert final == "done"
+    assert "declined MCP elicitation" in progress
+    tool_messages = [
+        message
+        for message in fake.seen_messages[-1]
+        if getattr(message, "type", None) == "tool"
+        and getattr(message, "name", None) == "srv_ask"
+    ]
+    assert tool_messages
+    assert "decline" in str(tool_messages[-1].content)
+
+
+def test_invalid_elicitation_payload_is_rejected():
+    pending = [
+        Interrupt(
+            value={"type": "mcp_elicitation", "tool_name": "srv_ask", "requests": [{}]},
+            id="i1",
+        )
+    ]
+
+    with pytest.raises(InvalidApprovalRequestError):
+        _build_resume(
+            pending,
+            None,
+            True,
+            (),
+            Console(file=io.StringIO()),
+        )
 
 
 def test_build_agent_requires_checkpointer_when_gate_is_on(tmp_path: Path):

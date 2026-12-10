@@ -23,6 +23,7 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
+from oh_my_minicode.mcp import MCPSetupError, load_mcp_tools
 
 KEY_ENV = "OPENCODE_GO_API_KEY"
 
@@ -38,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝，--yes 自动批准。"
+            "工作区 .omn/mcp.json 里的 HTTP MCP 工具会自动加载，并和受控工具一样审批。"
             "-i/--interactive 与 --task 二选一；REPL 里 /help 查看命令，/exit 退出。"
             "退出码：0 有最终回答，1 运行中止或没有最终回答，2 还没开始。"
         ),
@@ -255,13 +257,24 @@ def main(argv: list[str] | None = None) -> int:
     decide = _make_decider(args.yes, tty, err_console)
 
     try:
+        mcp_tools = load_mcp_tools(path)
+    except MCPSetupError as exc:
+        _print_error(err_console, str(exc))
+        return 2
+
+    try:
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
         model = build_model(api_key, args.session)
         config = {"configurable": {"thread_id": args.session}, "recursion_limit": 100}
         with build_checkpointer(path, args.session) as checkpointer:
-            agent = build_agent(model, path, checkpointer=checkpointer)
+            agent = build_agent(
+                model,
+                path,
+                checkpointer=checkpointer,
+                extra_tools=mcp_tools,
+            )
 
             def run_turn(task: str) -> str:
                 return run(

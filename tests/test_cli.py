@@ -12,6 +12,7 @@ from oh_my_minicode.agent import (
     InvalidApprovalRequestError,
     NoFinalAnswerError,
 )
+from oh_my_minicode.mcp import MCPSetupError
 
 
 def _install_stubs(
@@ -51,10 +52,20 @@ def _install_stubs(
         recorded["checkpointer_session"] = session
         yield saver
 
-    def fake_build_agent(model: object, path: Path, checkpointer: object = None):
+    def fake_build_agent(
+        model: object,
+        path: Path,
+        checkpointer: object = None,
+        extra_tools: object = None,
+    ):
         recorded["agent_path"] = path
         recorded["checkpointer"] = checkpointer
+        recorded["extra_tools"] = extra_tools
         return "agent"
+
+    def fake_load_mcp_tools(path: Path):
+        recorded["mcp_path"] = path
+        return recorded.get("mcp_tools", [])
 
     def fake_run(
         agent: object,
@@ -83,6 +94,7 @@ def _install_stubs(
     monkeypatch.setattr(cli, "build_model", fake_build_model)
     monkeypatch.setattr(cli, "build_checkpointer", fake_checkpointer)
     monkeypatch.setattr(cli, "build_agent", fake_build_agent)
+    monkeypatch.setattr(cli, "load_mcp_tools", fake_load_mcp_tools)
     monkeypatch.setattr(cli, "run", fake_run)
     return recorded
 
@@ -748,3 +760,48 @@ def test_interactive_trace_exports_at_exit(
     assert code == 0
     assert recorded["instrument"] == ["omn:s"]
     assert recorded["export"] == [("handle", tmp_path.resolve())]
+
+
+def test_main_passes_mcp_tools_to_agent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+    recorded["mcp_tools"] = ["mcp-tool"]
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    assert code == 0
+    assert recorded["mcp_path"] == tmp_path.resolve()
+    assert recorded["extra_tools"] == ["mcp-tool"]
+
+
+def test_main_reports_mcp_setup_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch)
+
+    def broken(path: Path):
+        raise MCPSetupError("MCP 配置坏了")
+
+    monkeypatch.setattr(cli, "load_mcp_tools", broken)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    assert code == 2
+    assert "MCP 配置坏了" in capsys.readouterr().err
+
+
+def test_help_mentions_mcp_config(monkeypatch: pytest.MonkeyPatch, capsys):
+    _install_stubs(monkeypatch)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+
+    assert exc.value.code == 0
+    assert ".omn/mcp.json" in capsys.readouterr().out
+
+
+
