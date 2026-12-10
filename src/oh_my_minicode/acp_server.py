@@ -111,16 +111,13 @@ class _DrainOnInterruptGraph:
 
     async def astream(self, *args: Any, **kwargs: Any):
         stream = self._graph.astream(*args, **kwargs)
-        pending: Any = None
         async for chunk in stream:
             if _is_interrupt_chunk(chunk):
-                pending = chunk
                 async for _ in stream:
                     pass
-                break
+                yield chunk
+                return
             yield chunk
-        if pending is not None:
-            yield pending
 
 
 def _is_interrupt_chunk(chunk: Any) -> bool:
