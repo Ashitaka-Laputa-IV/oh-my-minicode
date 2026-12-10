@@ -27,7 +27,11 @@ def _validate_workspace(
     additional_directories: object,
     workspace: Path,
 ) -> None:
-    if not cwd.is_absolute() or cwd.resolve() != workspace:
+    if not cwd.is_absolute():
+        raise RequestError.invalid_params(
+            {"cwd": "must be an absolute path matching the workspace"}
+        )
+    if cwd != workspace and cwd.resolve() != workspace:
         raise RequestError.invalid_params(
             {"cwd": "must be an absolute path matching the workspace"}
         )
@@ -48,18 +52,7 @@ class AcpSessionStore:
         self.workspace = self.workspace.resolve()
 
     def _clean(self, session: AcpSessionContext) -> AcpSessionContext:
-        if not session.cwd.is_absolute():
-            raise RequestError.invalid_params(
-                {"cwd": "must be an absolute path matching the workspace"}
-            )
-        if session.cwd != self.workspace and session.cwd.resolve() != self.workspace:
-            raise RequestError.invalid_params(
-                {"cwd": "must be an absolute path matching the workspace"}
-            )
-        if session.additional_directories:
-            raise RequestError.invalid_params(
-                {"additional_directories": "not supported in single-workspace mode"}
-            )
+        _validate_workspace(session.cwd, session.additional_directories, self.workspace)
         if not session.mcp_servers:
             return session
         return replace(session, mcp_servers=[], additional_directories=())
@@ -86,6 +79,8 @@ class AcpSessionStore:
             original.additional_directories if original is not None else (),
             self.workspace,
         )
+        if original is not None and original.mcp_servers:
+            self.inner.save(self._clean(original))
         forked = self.inner.fork(
             session_id,
             new_session_id=new_session_id,
@@ -115,17 +110,36 @@ class _DrainOnInterruptGraph:
         return getattr(self._graph, name)
 
     async def astream(self, *args: Any, **kwargs: Any):
+        config = kwargs.get("config")
+        if isinstance(config, dict):
+            config = dict(config)
+            config.setdefault("recursion_limit", 100)
+            kwargs["config"] = config
         stream = self._graph.astream(*args, **kwargs)
         pending: Any = None
+        interrupts: list[Any] = []
         async for chunk in stream:
             if _is_interrupt_chunk(chunk):
                 pending = chunk
-                async for _ in stream:
-                    pass
+                interrupts.extend(chunk[2]["__interrupt__"])
+                async for rest in stream:
+                    if _is_interrupt_chunk(rest):
+                        interrupts.extend(rest[2]["__interrupt__"])
                 break
             yield chunk
+        if len(interrupts) > 1:
+            raise RequestError.invalid_request(
+                {
+                    "reason": (
+                        "parallel subagent approvals are not supported; "
+                        "run one subagent at a time"
+                    )
+                }
+            )
         if pending is not None:
-            yield pending
+            merged = dict(pending[2])
+            merged["__interrupt__"] = tuple(interrupts)
+            yield (pending[0], pending[1], merged)
 
 
 def _is_interrupt_chunk(chunk: Any) -> bool:
@@ -201,8 +215,9 @@ class OmnAcpAgent(LangChainAcpAgent):
         return response
 
     async def delete_session(self, session_id: str, **kwargs: Any) -> Any:
+        response = await super().delete_session(session_id, **kwargs)
         await self._saver.adelete_thread(session_id)
-        return await super().delete_session(session_id, **kwargs)
+        return response
 
     async def fork_session(
         self,
@@ -277,10 +292,13 @@ async def serve(workspace: Path, api_key: str) -> int:
     database = omn_dir / "acp.sqlite"
     _ensure_not_linked(sessions)
     _ensure_not_linked(database)
+    _ensure_not_linked(Path(f"{database}-wal"))
+    _ensure_not_linked(Path(f"{database}-shm"))
 
     async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+        await saver.setup()
         store = AcpSessionStore(FileSessionStore(sessions), workspace)
         agent = build_acp_agent(workspace, api_key, saver, store)
-        await run_agent(agent)
+        await run_agent(agent, use_unstable_protocol=True)
     return 0
 
