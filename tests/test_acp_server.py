@@ -6,13 +6,16 @@ from typing import Any
 
 import pytest
 from acp.exceptions import RequestError
-from agent_fakes import FakeModel, _final
+from acp.schema import TextContentBlock
+from acp_fakes import RecordingClient
+from agent_fakes import FakeModel, _final, _tool_call
 from langchain_acp import (
     AcpSessionContext,
     AdapterConfig,
     FactoryGraphSource,
     FileSessionStore,
 )
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from oh_my_minicode import acp_server
@@ -22,6 +25,19 @@ from oh_my_minicode.acp_server import (
     build_acp_agent,
     serve,
 )
+
+
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return str(content)
 
 
 def _session(workspace: Path, **kwargs) -> AcpSessionContext:
@@ -298,3 +314,280 @@ def test_serve_rejects_linked_session_directory(
 
     with pytest.raises(RuntimeError, match="linked ACP path"):
         asyncio.run(serve(tmp_path, "key"))
+
+
+def _open_agent(tmp_path: Path, saver: AsyncSqliteSaver, model: Any) -> OmnAcpAgent:
+    store, _ = _store(tmp_path)
+    return build_acp_agent(
+        tmp_path,
+        "key",
+        saver,
+        store,
+        model_factory=lambda _session_id: model,
+    )
+
+
+def test_acp_prompt_streams_final_text(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("acp-done")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="hi")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert "acp-done" in "".join(client.text_updates())
+
+    asyncio.run(scenario())
+
+
+def test_acp_execute_permission_allows_command(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(
+                tmp_path,
+                saver,
+                FakeModel(
+                    responses=[
+                        _tool_call(
+                            "execute",
+                            {"command": "python -c \"open('ran.txt','w').write('hi')\""},
+                            "c1",
+                        ),
+                        _final("done"),
+                    ]
+                ),
+            )
+            client = RecordingClient()
+            client.queue_permission("allow_once")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="run")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert client.permission_requests[0][1] == ["allow_once", "reject_once"]
+            assert (tmp_path / "ran.txt").read_text(encoding="utf-8") == "hi"
+
+    asyncio.run(scenario())
+
+
+def test_acp_write_permission_reject_has_no_side_effect(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(
+                tmp_path,
+                saver,
+                FakeModel(
+                    responses=[
+                        _tool_call(
+                            "write_file",
+                            {"file_path": "/marker.txt", "content": "x"},
+                            "c1",
+                        ),
+                        _final("done"),
+                    ]
+                ),
+            )
+            client = RecordingClient()
+            client.queue_permission("reject_once")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="write")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert not (tmp_path / "marker.txt").exists()
+            assert client.permission_requests
+
+    asyncio.run(scenario())
+
+
+def test_acp_batch_permission_mixed_decisions(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            message = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "execute",
+                        "args": {"command": "echo one"},
+                        "id": "c1",
+                        "type": "tool_call",
+                    },
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/batch.txt", "content": "x"},
+                        "id": "c2",
+                        "type": "tool_call",
+                    },
+                ],
+            )
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[message, _final("done")]))
+            client = RecordingClient()
+            client.queue_permission("allow_once")
+            client.queue_permission("reject_once")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="batch")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert len(client.permission_requests) == 2
+            assert not (tmp_path / "batch.txt").exists()
+
+    asyncio.run(scenario())
+
+
+def test_acp_load_restores_model_context(tmp_path: Path):
+    async def first() -> str:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+            await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="first")],
+            )
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": session.session_id}})
+                is not None
+            )
+            return session.session_id
+
+    session_id = asyncio.run(first())
+
+    async def second() -> FakeModel:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            model = FakeModel(responses=[_final("two")])
+            agent = _open_agent(tmp_path, saver, model)
+            client = RecordingClient()
+            agent.on_connect(client)
+            loaded = await agent.load_session(cwd=str(tmp_path), session_id=session_id)
+            assert loaded is not None
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": session_id}})
+                is not None
+            )
+            await agent.prompt(
+                session_id=session_id,
+                prompt=[TextContentBlock(type="text", text="second")],
+            )
+            return model
+
+    model = asyncio.run(second())
+    assert any("first" in _message_text(message) for message in model.seen_messages[0]), [
+        str(message) for message in model.seen_messages[0]
+    ]
+
+
+def test_acp_delete_clears_session_and_checkpoint(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+            await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="first")],
+            )
+            store = agent._config.session_store
+            assert store.get(session.session_id) is not None
+
+            await agent.delete_session(session.session_id)
+
+            assert store.get(session.session_id) is None
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": session.session_id}})
+                is None
+            )
+
+    asyncio.run(scenario())
+
+
+def test_acp_close_keeps_session_and_checkpoint(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+            await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="first")],
+            )
+
+            await agent.close_session(session.session_id)
+
+            assert agent._config.session_store.get(session.session_id) is not None
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": session.session_id}})
+                is not None
+            )
+
+    asyncio.run(scenario())
+
+
+def test_acp_fork_copies_checkpoint_and_delete_isolated(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+            await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="first")],
+            )
+
+            forked = await agent.fork_session(session.session_id, cwd=str(tmp_path))
+            assert forked.session_id != session.session_id
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": forked.session_id}})
+                is not None
+            )
+
+            await agent.delete_session(forked.session_id)
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": forked.session_id}})
+                is None
+            )
+            assert (
+                await saver.aget_tuple({"configurable": {"thread_id": session.session_id}})
+                is not None
+            )
+
+    asyncio.run(scenario())
+
+
+def test_acp_list_and_resume_sessions(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = _open_agent(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            listed = await agent.list_sessions(cwd=str(tmp_path))
+            assert any(item.session_id == session.session_id for item in listed.sessions)
+
+            resumed = await agent.resume_session(session.session_id, cwd=str(tmp_path))
+            assert resumed is not None
+
+    asyncio.run(scenario())

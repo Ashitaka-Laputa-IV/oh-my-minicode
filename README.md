@@ -38,6 +38,49 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 
 在一轮执行中按 Ctrl-C 会中断该轮并清空当前会话历史；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。审批提示仍然逐项询问；`--yes` 自动批准。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
 
+## ACP 编辑器
+
+`--acp` 启动一个基于 stdio 的 ACP server，供 Zed、JetBrains、Neovim 等支持 ACP 的编辑器使用。一个 server 进程只服务一个工作区；启动前设置 `OPENCODE_GO_API_KEY`，并用 `--path` 指定工作区绝对路径。
+
+Zed 的 `settings.json` 示例（按实际路径替换）：
+
+```json
+{
+  "agent_servers": {
+    "omn": {
+      "type": "custom",
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "C:\\path\\to\\oh-my-minicode",
+        "omn",
+        "--acp",
+        "--path",
+        "C:\\path\\to\\workspace"
+      ]
+    }
+  }
+}
+```
+
+也可以先安装 `omn`，然后把 `command` 直接设为 `omn`，`args` 只保留 `--acp --path <工作区>`。编辑器启动 server 时传入的 `cwd` 必须等于 `--path`；把 `additional_directories` 传给 server 会被拒绝。
+
+ACP 模式复用现有工具、shell 策略、文件权限和审批。`execute`、`write_file`、`edit_file`、`delete` 会在编辑器里弹权限卡，一次批准只对本次调用有效；不提供 always-allow。`--yes` 和 `--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
+
+会话记录保存在 `<workspace>/.omn/acp-sessions`，图状态保存在 `<workspace>/.omn/acp.sqlite`，两者都被 `.omn/.gitignore` 忽略。`session/load` 在 server 重启后恢复模型上下文；`session/close` 保留历史，`session/delete` 删除会话和对应 checkpoint。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。ACP 传入的 MCP server 描述符不会连接，也不会写进会话文件。
+
+已知限制：
+
+- 适配器 `langchain-acp` 2.14.2 在无活动轮次收到 `session/cancel` 时，可能把下一次 prompt 直接标记为 cancelled；遇到时重启会话。
+- 在权限卡里取消审批可能留下 pending interrupt；遇到时重启会话。
+- `FileSessionStore` 每个流式更新都会重写会话 JSON，长会话会变慢。
+- 同一工作区只运行一个 ACP server；Windows 没有跨进程会话锁。
+- 同会话编辑 `skills/` 后可能需要新会话才生效。
+- 审批只是编辑器侧的人类复查点，不是服务端隔离；无头或被攻陷的客户端可以自动批准。
+
+ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 key、路径无效、参数冲突）。
+
 ## 工具审批
 
 以下工具在执行前会暂停：
