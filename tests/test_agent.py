@@ -10,6 +10,7 @@ import pytest
 from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
 from deepagents.backends import CompositeBackend, LocalShellBackend
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import StructuredTool
 
 from oh_my_minicode.agent import (
     BASE_URL,
@@ -91,6 +92,32 @@ def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
     assert "compact_conversation" in names
+
+
+def _echo_tool() -> StructuredTool:
+    def echo(text: str = "") -> str:
+        return f"echo:{text}"
+
+    return StructuredTool.from_function(echo, name="srv_echo", description="echo")
+
+
+def test_agent_binds_extra_tools(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+    agent = build_agent(fake, tmp_path, use_approval=False, extra_tools=[_echo_tool()])
+    _run(agent, "hello")
+
+    assert "srv_echo" in {_tool_name(tool) for tool in fake.bound_tools}
+
+
+def test_agent_rejects_nameless_or_duplicate_extra_tools(tmp_path: Path):
+    fake = FakeModel(responses=[_final()])
+
+    with pytest.raises(ValueError, match="must have names"):
+        build_agent(fake, tmp_path, use_approval=False, extra_tools=[object()])
+
+    tool = _echo_tool()
+    with pytest.raises(ValueError, match="unique"):
+        build_agent(fake, tmp_path, use_approval=False, extra_tools=[tool, tool])
 
 
 def test_execute_description_describes_host_shell(tmp_path: Path):

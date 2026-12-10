@@ -7,7 +7,7 @@ import sys
 import textwrap
 import unicodedata
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -114,10 +114,13 @@ class InvalidApprovalRequestError(RuntimeError):
     pass
 
 
-def _approval_gate() -> dict[str, dict[str, list[str]]]:
+def _approval_gate(
+    extra_tool_names: Sequence[str] = (),
+) -> dict[str, dict[str, list[str]]]:
+    """生成 deepagents 的 interrupt_on 配置：受控工具只允许批准或拒绝。"""
     return {
         name: {"allowed_decisions": ["approve", "reject"]}
-        for name in GATED_TOOLS
+        for name in (*GATED_TOOLS, *extra_tool_names)
     }
 
 
@@ -179,6 +182,7 @@ def build_system_prompt(resolved_path: Path) -> str:
 
         命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
         {"、".join(GATED_TOOLS)} 由外层 CLI 在执行前处理审批；交互终端会询问用户，非交互或 --yes 时可能自动处理。
+        MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层 CLI 审批。
         工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
         不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
         当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
@@ -193,9 +197,16 @@ def build_agent(
     checkpointer: Any = None,
     *,
     use_approval: bool = True,
+    extra_tools: Sequence[Any] | None = None,
 ):
     if use_approval and checkpointer is None:
         raise ValueError("approval gate requires a checkpointer")
+    extra_tools = list(extra_tools or ())
+    extra_tool_names = [str(getattr(tool, "name", "")) for tool in extra_tools]
+    if any(not name for name in extra_tool_names):
+        raise ValueError("extra tools must have names")
+    if len(set(extra_tool_names)) != len(extra_tool_names):
+        raise ValueError("extra tool names must be unique")
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
@@ -220,6 +231,7 @@ def build_agent(
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
+        tools=extra_tools or None,
         backend=backend,
         permissions=[
             FilesystemPermission(
@@ -253,7 +265,7 @@ def build_agent(
         middleware=[memory, shell_policy, compact],
         skills=skills,
         subagents=[subagent],
-        interrupt_on=_approval_gate() if use_approval else None,
+        interrupt_on=_approval_gate(extra_tool_names) if use_approval else None,
         checkpointer=checkpointer,
         debug=False,
     )
@@ -551,33 +563,44 @@ def _build_resume(
     show_actions: bool,
     redactions: tuple[str, ...],
     console: Console,
-) -> dict[str, dict[str, list[dict[str, str]]]]:
+) -> dict[str, dict[str, Any]]:
     """为所有待处理中断构造恢复映射。"""
-    resume: dict[str, dict[str, list[dict[str, str]]]] = {}
+    resume: dict[str, dict[str, Any]] = {}
     for interrupt in pending:
-        actions, configs = _approval_parts(getattr(interrupt, "value", None))
-        decisions = _decisions_for(
-            actions,
-            configs,
-            decide,
-            show_actions,
-            redactions,
-            console,
-        )
+        value = getattr(interrupt, "value", None)
+        if isinstance(value, dict) and value.get("type") == "mcp_elicitation":
+            payload = {
+                "responses": {
+                    request["key"]: {"action": "decline"}
+                    for request in value.get("requests", [])
+                }
+            }
+        else:
+            actions, configs = _approval_parts(value)
+            payload = {
+                "decisions": _decisions_for(
+                    actions,
+                    configs,
+                    decide,
+                    show_actions,
+                    redactions,
+                    console,
+                )
+            }
         interrupt_id = getattr(interrupt, "id", None)
         if not isinstance(interrupt_id, str) or not interrupt_id:
             raise InvalidApprovalRequestError("interrupt has no id")
-        resume[interrupt_id] = {"decisions": decisions}
+        resume[interrupt_id] = payload
     return resume
 
 
 def _resume_command(
     pending: list[Any],
-    resume: dict[str, dict[str, list[dict[str, str]]]],
+    resume: dict[str, dict[str, Any]],
 ) -> Command:
-    """单个中断用官方 decisions 数组，多个中断用 ID 映射。"""
+    """单个中断直接传 payload，多个中断用 ID 映射。"""
     if len(pending) == 1:
-        return Command(resume={"decisions": resume[pending[0].id]["decisions"]})
+        return Command(resume=resume[pending[0].id])
     return Command(resume=resume)
 
 

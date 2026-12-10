@@ -126,6 +126,17 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 `name` 必须和目录名一致，只能用小写字母、数字和连字符。每次 `omn` 运行都会重新扫描，同一个 session 里新增或修改的 skill 下次运行就生效。主 agent 和 general-purpose 子代理看到同一组 skills，并通过 `/skills/...` 虚拟路径读取。Skills 是仓库提供的指令，和 `AGENTS.md` 一样只在你信任的仓库里运行。
 
+## MCP 工具
+
+在 `--path` 下建 `.omn/mcp.json` 就会加载 MCP server。`omn` 首次运行时会写 `.omn/.gitignore`，但仓库仍可能自带这个文件；不要把配置提交到仓库。示例见 [`docs/mcp.example.json`](docs/mcp.example.json)，复制为 `<path>/.omn/mcp.json` 后按需修改。
+
+- 只支持 `url`（http/https，streamable HTTP）；不支持 stdio 或 `transport` 配置。
+- 工具名加 `<server>_` 前缀，例如 `docs_search_docs_by_lang_chain`，避免和内置工具重名。
+- 所有 MCP 工具调用前都会暂停审批，和 `execute` 等工具一样；非终端没有 `--yes` 时默认拒绝。
+- 启动时连接并发现工具。任一 server 失败或工具重名，`omn` 会在开始任务前退出 2。
+- MCP 调用串行执行；需要用户输入的 MCP 请求会自动 decline，调用继续。
+- 启动时会连接配置里的 URL；只在你信任的仓库里使用。工具描述会进入模型上下文。
+
 ## 上下文压缩
 
 `create_deep_agent` 默认在接近模型上下文上限时自动摘要旧消息，被压缩的历史会卸载到 `/conversation_history/` 后端。agent 另有 `compact_conversation` 工具，可在任务切换或长输出之后主动压缩，不必等到自动阈值；它不会关闭自动摘要。压缩会保留最近的消息，摘要以带 `summarization` 标记的 `HumanMessage` 出现在后续模型调用中。
