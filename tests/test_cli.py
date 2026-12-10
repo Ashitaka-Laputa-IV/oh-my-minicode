@@ -318,6 +318,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
     for expected in (
         "--task",
         "-i",
+        "--acp",
         "--path",
         "--session",
         "--trace",
@@ -894,12 +895,4 @@ def test_acp_error_maps_to_exit_one(
     assert "boom" in captured.err
 
 
-def test_help_lists_acp(monkeypatch: pytest.MonkeyPatch, capsys):
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["--help"])
 
-    captured = capsys.readouterr()
-    assert exc.value.code == 0
-    assert "--acp" in captured.out
-    assert "OPENCODE_GO_API_KEY" in captured.out
-    assert ".omn/" in captured.out

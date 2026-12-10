@@ -1,11 +1,7 @@
 from collections import deque
 from typing import Any
 
-from acp.schema import (
-    AllowedOutcome,
-    DeniedOutcome,
-    RequestPermissionResponse,
-)
+from acp.schema import AllowedOutcome, RequestPermissionResponse
 
 
 class RecordingClient:
@@ -21,11 +17,6 @@ class RecordingClient:
             RequestPermissionResponse(
                 outcome=AllowedOutcome(outcome="selected", option_id=option_id)
             )
-        )
-
-    def queue_cancelled(self) -> None:
-        self.permission_responses.append(
-            RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         )
 
     async def session_update(
@@ -59,10 +50,3 @@ class RecordingClient:
             if getattr(content, "type", None) == "text":
                 text.append(content.text)
         return text
-
-    def tool_updates(self) -> list[Any]:
-        return [
-            update
-            for _, update in self.updates
-            if getattr(update, "session_update", None) in {"tool_call", "tool_call_update"}
-        ]

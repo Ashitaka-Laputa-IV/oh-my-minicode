@@ -22,6 +22,21 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from oh_my_minicode.agent import build_agent, build_model, ensure_omn_dir
 
 
+def _validate_workspace(
+    cwd: Path,
+    additional_directories: object,
+    workspace: Path,
+) -> None:
+    if not cwd.is_absolute() or cwd.resolve() != workspace:
+        raise RequestError.invalid_params(
+            {"cwd": "must be an absolute path matching the workspace"}
+        )
+    if additional_directories:
+        raise RequestError.invalid_params(
+            {"additional_directories": "not supported in single-workspace mode"}
+        )
+
+
 @dataclass(slots=True)
 class AcpSessionStore:
     """在 FileSessionStore 外做工作区校验和 MCP 描述符脱敏。"""
@@ -37,14 +52,16 @@ class AcpSessionStore:
             raise RequestError.invalid_params(
                 {"cwd": "must be an absolute path matching the workspace"}
             )
-        if session.cwd.resolve() != self.workspace:
+        if session.cwd != self.workspace and session.cwd.resolve() != self.workspace:
             raise RequestError.invalid_params(
-                {"cwd": "must match the workspace configured for this server"}
+                {"cwd": "must be an absolute path matching the workspace"}
             )
         if session.additional_directories:
             raise RequestError.invalid_params(
                 {"additional_directories": "not supported in single-workspace mode"}
             )
+        if not session.mcp_servers:
+            return session
         return replace(session, mcp_servers=[], additional_directories=())
 
     def save(self, session: AcpSessionContext) -> None:
@@ -63,15 +80,12 @@ class AcpSessionStore:
         new_session_id: str,
         cwd: Path,
     ) -> AcpSessionContext | None:
-        if not cwd.is_absolute() or cwd.resolve() != self.workspace:
-            raise RequestError.invalid_params(
-                {"cwd": "must be an absolute path matching the workspace"}
-            )
         original = self.inner.get(session_id)
-        if original is not None and original.additional_directories:
-            raise RequestError.invalid_params(
-                {"additional_directories": "not supported in single-workspace mode"}
-            )
+        _validate_workspace(
+            cwd,
+            original.additional_directories if original is not None else (),
+            self.workspace,
+        )
         forked = self.inner.fork(
             session_id,
             new_session_id=new_session_id,
@@ -79,7 +93,7 @@ class AcpSessionStore:
         )
         if forked is None:
             return None
-        cleaned = replace(forked, mcp_servers=[], additional_directories=())
+        cleaned = self._clean(forked)
         self.inner.save(cleaned)
         return cleaned
 
@@ -122,6 +136,24 @@ def _is_interrupt_chunk(chunk: Any) -> bool:
         and isinstance(chunk[2], dict)
         and "__interrupt__" in chunk[2]
     )
+
+
+class _CachedGraphSource(FactoryGraphSource):
+    """按 session id 复用已编译图，关闭/删除时释放。"""
+
+    def __init__(self, factory: Callable[[AcpSessionContext], Any]) -> None:
+        super().__init__(factory)
+        self._graphs: dict[str, Any] = {}
+
+    async def get_graph(self, session: AcpSessionContext) -> Any:
+        graph = self._graphs.get(session.session_id)
+        if graph is None:
+            graph = await super().get_graph(session)
+            self._graphs[session.session_id] = graph
+        return graph
+
+    async def close_session(self, session: AcpSessionContext) -> None:
+        self._graphs.pop(session.session_id, None)
 
 
 class OmnAcpAgent(LangChainAcpAgent):
@@ -180,15 +212,7 @@ class OmnAcpAgent(LangChainAcpAgent):
         additional_directories: list[str] | None = None,
         **kwargs: Any,
     ) -> Any:
-        cwd_path = Path(cwd)
-        if not cwd_path.is_absolute() or cwd_path.resolve() != self._workspace:
-            raise RequestError.invalid_params(
-                {"cwd": "must be an absolute path matching the workspace"}
-            )
-        if additional_directories:
-            raise RequestError.invalid_params(
-                {"additional_directories": "not supported in single-workspace mode"}
-            )
+        _validate_workspace(Path(cwd), additional_directories, self._workspace)
         return await super().fork_session(
             session_id,
             cwd,
@@ -214,14 +238,7 @@ def build_acp_agent(
         return build_model(api_key, session_id)
 
     def graph_factory(session: AcpSessionContext) -> Any:
-        if not session.cwd.is_absolute() or session.cwd.resolve() != workspace:
-            raise RequestError.invalid_params(
-                {"cwd": "must be an absolute path matching the workspace"}
-            )
-        if session.additional_directories:
-            raise RequestError.invalid_params(
-                {"additional_directories": "not supported in single-workspace mode"}
-            )
+        _validate_workspace(session.cwd, session.additional_directories, workspace)
         return _DrainOnInterruptGraph(
             build_agent(make_model(session.session_id), workspace, checkpointer=saver)
         )
@@ -240,7 +257,7 @@ def build_acp_agent(
         ),
     )
     return OmnAcpAgent(
-        FactoryGraphSource(graph_factory),
+        _CachedGraphSource(graph_factory),
         config=config,
         saver=saver,
         workspace=workspace,

@@ -222,6 +222,33 @@ def test_build_acp_agent_uses_shared_saver_and_config(tmp_path: Path):
     asyncio.run(scenario())
 
 
+def test_build_acp_agent_caches_graph_per_session(tmp_path: Path):
+    store, _ = _store(tmp_path)
+    calls: list[str] = []
+
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            def model_factory(session_id: str) -> FakeModel:
+                calls.append(session_id)
+                return FakeModel(responses=[_final()])
+
+            agent = build_acp_agent(tmp_path, "key", saver, store, model_factory=model_factory)
+            session = _session(tmp_path)
+
+            first = await agent._graph_source.get_graph(session)
+            second = await agent._graph_source.get_graph(session)
+
+            assert first is second
+            assert calls == ["session-1"]
+
+            await agent._graph_source.close_session(session)
+            third = await agent._graph_source.get_graph(session)
+            assert third is not first
+            assert calls == ["session-1", "session-1"]
+
+    asyncio.run(scenario())
+
+
 def test_build_acp_agent_rejects_bad_sessions(tmp_path: Path):
     store, _ = _store(tmp_path)
 

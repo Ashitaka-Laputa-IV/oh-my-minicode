@@ -259,21 +259,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--yes cannot be used with --acp")
         if args.trace:
             parser.error("--trace cannot be used with --acp")
-        try:
-            from oh_my_minicode import acp_server
-
-            return asyncio.run(acp_server.serve(path, api_key))
-        except KeyboardInterrupt:
-            _print_error(err_console, "interrupted")
-            return 1
-        except Exception as exc:  # noqa: BLE001 - ACP boundary must report any failure
-            _print_error(err_console, str(exc))
-            return 1
 
     tty = _is_interactive()
     if args.interactive and not tty:
         parser.error("-i/--interactive requires a terminal on stdin and stderr")
-    if not args.yes and not tty:
+    if not args.acp and not args.yes and not tty:
         err_console.print(
             "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
             highlight=False,
@@ -281,12 +271,15 @@ def main(argv: list[str] | None = None) -> int:
     decide = _make_decider(args.yes, tty, err_console)
 
     try:
-        mcp_tools = load_mcp_tools(path)
-    except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
-        _print_error(err_console, str(exc))
-        return 2
+        if args.acp:
+            from oh_my_minicode import acp_server
 
-    try:
+            return asyncio.run(acp_server.serve(path, api_key))
+        try:
+            mcp_tools = load_mcp_tools(path)
+        except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
+            _print_error(err_console, str(exc))
+            return 2
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
