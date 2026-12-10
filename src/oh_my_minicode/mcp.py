@@ -14,10 +14,12 @@ _RESERVED = frozenset(
     "compact_conversation delete edit_file execute glob grep ls read_file "  # noqa: SIM905
     "task write_file write_todos".split()
 )
+# 同步桥共用的锁；MCP client 不能跨多个 asyncio.run 并发使用。
 _LOCK = threading.Lock()
 
 
 def _adapter(target: dict[str, Any]) -> Any:
+    """延迟导入 langchain.mcp，避免没有配置时也加载 fastmcp。"""
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="`langchain.mcp` is in beta")
         from langchain.mcp import MCPAdapter
@@ -26,6 +28,7 @@ def _adapter(target: dict[str, Any]) -> Any:
 
 
 async def _discover(servers: dict[str, Any]) -> list[BaseTool]:
+    """连接每个 server，发现工具并加 `<server>_` 前缀；重名或过长直接失败。"""
     tools: list[BaseTool] = []
     seen: set[str] = set()
     for server, config in servers.items():
