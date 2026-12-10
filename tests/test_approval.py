@@ -1,4 +1,5 @@
 ﻿import io
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt, interrupt
 from rich.console import Console
 
+from oh_my_minicode import mcp
 from oh_my_minicode.agent import (
     GATED_TOOLS,
     ApprovalAborted,
@@ -19,7 +21,7 @@ from oh_my_minicode.agent import (
     build_agent,
     build_checkpointer,
 )
-from oh_my_minicode.mcp import _sync_tool
+from oh_my_minicode.mcp import load_mcp_tools
 
 
 def test_build_agent_gates_side_effect_tools(tmp_path: Path):
@@ -80,7 +82,9 @@ def test_mcp_elicitation_is_declined():
     assert _resume_command(pending, resume).resume == resume["i1"]
 
 
-def test_mcp_elicitation_is_declined_through_tool(tmp_path: Path):
+def test_mcp_elicitation_is_declined_through_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     async def ask(text: str = ""):
         answer = interrupt(
             {
@@ -89,27 +93,33 @@ def test_mcp_elicitation_is_declined_through_tool(tmp_path: Path):
                 "requests": [{"key": "k1"}],
             }
         )
-        return [{"type": "text", "text": f"resumed:{answer}"}], None
+        return f"resumed:{answer}"
 
-    tool = StructuredTool.from_function(
-        coroutine=ask,
-        name="srv_ask",
-        description="ask",
-        response_format="content_and_artifact",
-    )
+    tool = StructuredTool.from_function(coroutine=ask, name="ask", description="ask")
+
+    class FakeAdapter:
+        def __init__(self, config: dict[str, Any]):
+            pass
+
+        async def list_tools(self):
+            return [tool]
+
+    config = tmp_path / ".omn" / "mcp.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"mcpServers": {"srv": {"url": "http://x"}}}))
+    monkeypatch.setattr(mcp, "_adapter", FakeAdapter)
     fake = FakeModel(responses=[_tool_call("srv_ask", {}, "c1"), _final()])
     agent = build_agent(
         fake,
         tmp_path,
         checkpointer=InMemorySaver(),
         use_approval=False,
-        extra_tools=[_sync_tool(tool)],
+        extra_tools=load_mcp_tools(tmp_path),
     )
 
-    final, progress = _run(agent, "ask")
+    final, _ = _run(agent, "ask")
 
     assert final == "done"
-    assert "declined MCP elicitation" in progress
     tool_messages = [
         message
         for message in fake.seen_messages[-1]
@@ -118,24 +128,6 @@ def test_mcp_elicitation_is_declined_through_tool(tmp_path: Path):
     ]
     assert tool_messages
     assert "decline" in str(tool_messages[-1].content)
-
-
-def test_invalid_elicitation_payload_is_rejected():
-    pending = [
-        Interrupt(
-            value={"type": "mcp_elicitation", "tool_name": "srv_ask", "requests": [{}]},
-            id="i1",
-        )
-    ]
-
-    with pytest.raises(InvalidApprovalRequestError):
-        _build_resume(
-            pending,
-            None,
-            True,
-            (),
-            Console(file=io.StringIO()),
-        )
 
 
 def test_build_agent_requires_checkpointer_when_gate_is_on(tmp_path: Path):

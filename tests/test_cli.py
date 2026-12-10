@@ -12,7 +12,6 @@ from oh_my_minicode.agent import (
     InvalidApprovalRequestError,
     NoFinalAnswerError,
 )
-from oh_my_minicode.mcp import MCPSetupError
 
 
 def _install_stubs(
@@ -784,7 +783,7 @@ def test_main_reports_mcp_setup_error(
     _install_stubs(monkeypatch)
 
     def broken(path: Path):
-        raise MCPSetupError("MCP 配置坏了")
+        raise RuntimeError("MCP 配置坏了")
 
     monkeypatch.setattr(cli, "load_mcp_tools", broken)
 

@@ -556,24 +556,6 @@ def _decisions_for(
     return decisions
 
 
-def _elicitation_resume(value: Any) -> dict[str, Any]:
-    """MCP elicitation 不做交互输入，逐项 decline 后让调用继续。"""
-    if not isinstance(value, dict):
-        raise InvalidApprovalRequestError("unexpected elicitation payload")
-    requests = value.get("requests")
-    if not isinstance(requests, list):
-        raise InvalidApprovalRequestError("elicitation request has no requests")
-    responses: dict[str, dict[str, str]] = {}
-    for request in requests:
-        if not isinstance(request, dict):
-            raise InvalidApprovalRequestError("invalid elicitation request")
-        key = request.get("key")
-        if not isinstance(key, str) or not key:
-            raise InvalidApprovalRequestError("elicitation request has no key")
-        responses[key] = {"action": "decline"}
-    return {"responses": responses}
-
-
 def _build_resume(
     pending: list[Any],
     decide: Callable[[dict[str, Any]], bool] | None,
@@ -586,11 +568,12 @@ def _build_resume(
     for interrupt in pending:
         value = getattr(interrupt, "value", None)
         if isinstance(value, dict) and value.get("type") == "mcp_elicitation":
-            payload = _elicitation_resume(value)
-            console.print(
-                "[yellow]declined MCP elicitation[/]: "
-                f"{escape(_sanitize_display(str(value.get('tool_name', 'tool'))))}"
-            )
+            payload = {
+                "responses": {
+                    request["key"]: {"action": "decline"}
+                    for request in value.get("requests", [])
+                }
+            }
         else:
             actions, configs = _approval_parts(value)
             payload = {

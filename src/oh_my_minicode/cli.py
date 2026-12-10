@@ -23,7 +23,7 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
-from oh_my_minicode.mcp import MCPSetupError, load_mcp_tools
+from oh_my_minicode.mcp import load_mcp_tools
 
 KEY_ENV = "OPENCODE_GO_API_KEY"
 
@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         mcp_tools = load_mcp_tools(path)
-    except MCPSetupError as exc:
+    except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
         _print_error(err_console, str(exc))
         return 2
 
