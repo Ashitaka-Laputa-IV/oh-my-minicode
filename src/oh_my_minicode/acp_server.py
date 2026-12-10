@@ -87,6 +87,43 @@ class AcpSessionStore:
         self.inner.delete(session_id)
 
 
+class _DrainOnInterruptGraph:
+    """在把 interrupt 交给适配器前消费完流，确保 checkpoint 已提交。
+
+    shortcut: langchain-acp 2.14.2 收到 interrupt 后会提前 break 流；
+    deepagents 的恢复因此在流关闭前看不到 interrupt checkpoint。升级适配器后重测并删除。
+    """
+
+    def __init__(self, graph: Any) -> None:
+        self._graph = graph
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._graph, name)
+
+    async def astream(self, *args: Any, **kwargs: Any):
+        stream = self._graph.astream(*args, **kwargs)
+        pending: Any = None
+        async for chunk in stream:
+            if _is_interrupt_chunk(chunk):
+                pending = chunk
+                async for _ in stream:
+                    pass
+                break
+            yield chunk
+        if pending is not None:
+            yield pending
+
+
+def _is_interrupt_chunk(chunk: Any) -> bool:
+    return (
+        isinstance(chunk, tuple)
+        and len(chunk) == 3
+        and chunk[1] == "updates"
+        and isinstance(chunk[2], dict)
+        and "__interrupt__" in chunk[2]
+    )
+
+
 class OmnAcpAgent(LangChainAcpAgent):
     """修正适配器不支持的 ACP 能力、fork 校验和 checkpoint 删除。"""
 
@@ -185,7 +222,9 @@ def build_acp_agent(
             raise RequestError.invalid_params(
                 {"additional_directories": "not supported in single-workspace mode"}
             )
-        return build_agent(make_model(session.session_id), workspace, checkpointer=saver)
+        return _DrainOnInterruptGraph(
+            build_agent(make_model(session.session_id), workspace, checkpointer=saver)
+        )
 
     config = AdapterConfig(
         agent_name="omn",
