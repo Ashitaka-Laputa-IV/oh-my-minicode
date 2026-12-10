@@ -15,10 +15,12 @@ from langchain_acp import (
 )
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from oh_my_minicode import acp_server
 from oh_my_minicode.acp_server import (
     AcpSessionStore,
     OmnAcpAgent,
     build_acp_agent,
+    serve,
 )
 
 
@@ -266,3 +268,33 @@ def test_fork_session_rejects_extra_directories_before_store(tmp_path: Path):
         )
 
     assert not (root / "session-2.json").exists()
+
+
+def test_serve_runs_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    calls: list[Any] = []
+
+    async def fake_run_agent(agent: Any) -> None:
+        calls.append(agent)
+
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    code = asyncio.run(serve(tmp_path, "key"))
+
+    assert code == 0
+    assert len(calls) == 1
+    assert isinstance(calls[0], OmnAcpAgent)
+
+
+def test_serve_rejects_linked_session_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    (tmp_path / ".omn").mkdir()
+    monkeypatch.setattr(
+        Path,
+        "is_symlink",
+        lambda self: self.name == "acp-sessions",
+    )
+
+    with pytest.raises(RuntimeError, match="linked ACP path"):
+        asyncio.run(serve(tmp_path, "key"))

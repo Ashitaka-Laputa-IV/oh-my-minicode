@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from acp import run_agent
 from acp.exceptions import RequestError
 from langchain_acp import (
     AcpSessionContext,
@@ -18,7 +19,7 @@ from langchain_acp import (
 )
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from oh_my_minicode.agent import build_agent, build_model
+from oh_my_minicode.agent import build_agent, build_model, ensure_omn_dir
 
 
 @dataclass(slots=True)
@@ -205,4 +206,25 @@ def build_acp_agent(
         saver=saver,
         workspace=workspace,
     )
+
+
+def _ensure_not_linked(path: Path) -> None:
+    if path.is_symlink() or path.is_junction():
+        raise RuntimeError(f"refusing to use a linked ACP path: {path}")
+
+
+async def serve(workspace: Path, api_key: str) -> int:
+    """在 stdio 上运行 ACP server；正常 EOF 返回 0。"""
+    workspace = workspace.resolve()
+    omn_dir = ensure_omn_dir(workspace)
+    sessions = omn_dir / "acp-sessions"
+    database = omn_dir / "acp.sqlite"
+    _ensure_not_linked(sessions)
+    _ensure_not_linked(database)
+
+    async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+        store = AcpSessionStore(FileSessionStore(sessions), workspace)
+        agent = build_acp_agent(workspace, api_key, saver, store)
+        await run_agent(agent)
+    return 0
 

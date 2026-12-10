@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import os
 import subprocess
 import sys
@@ -40,8 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝，--yes 自动批准。"
             "工作区 .omn/mcp.json 里的 HTTP MCP 工具会自动加载，并和受控工具一样审批。"
-            "-i/--interactive 与 --task 二选一；REPL 里 /help 查看命令，/exit 退出。"
-            "退出码：0 有最终回答，1 运行中止或没有最终回答，2 还没开始。"
+            "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
+            "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
+            "不能与 --yes/--trace 同用。"
+            "退出码：0 正常结束，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
     parser.add_argument(
@@ -71,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--interactive",
         action="store_true",
         help="启动交互式 REPL；与 --task 二选一。",
+    )
+    task.add_argument(
+        "--acp",
+        action="store_true",
+        help="启动 stdio ACP server；与 --task、-i 互斥。",
     )
     return parser
 
@@ -245,6 +253,22 @@ def main(argv: list[str] | None = None) -> int:
     if not api_key:
         _print_error(err_console, f"{KEY_ENV} is not set")
         return 2
+
+    if args.acp:
+        if args.yes:
+            parser.error("--yes cannot be used with --acp")
+        if args.trace:
+            parser.error("--trace cannot be used with --acp")
+        try:
+            from oh_my_minicode import acp_server
+
+            return asyncio.run(acp_server.serve(path, api_key))
+        except KeyboardInterrupt:
+            _print_error(err_console, "interrupted")
+            return 1
+        except Exception as exc:  # noqa: BLE001 - ACP boundary must report any failure
+            _print_error(err_console, str(exc))
+            return 1
 
     tty = _is_interactive()
     if args.interactive and not tty:
