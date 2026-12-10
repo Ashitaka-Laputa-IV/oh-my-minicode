@@ -117,6 +117,7 @@ class InvalidApprovalRequestError(RuntimeError):
 def _approval_gate(
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
+    """生成 deepagents 的 interrupt_on 配置：受控工具只允许批准或拒绝。"""
     return {
         name: {"allowed_decisions": ["approve", "reject"]}
         for name in (*GATED_TOOLS, *extra_tool_names)
