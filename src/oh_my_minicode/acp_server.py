@@ -1,10 +1,24 @@
 """ACP server 的会话存储与运行时接线。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from acp.exceptions import RequestError
-from langchain_acp import AcpSessionContext, FileSessionStore
+from langchain_acp import (
+    AcpSessionContext,
+    AdapterConfig,
+    AdapterPromptCapabilities,
+    DeepAgentsProjectionMap,
+    FactoryGraphSource,
+    FileSessionStore,
+    LangChainAcpAgent,
+    NativeApprovalBridge,
+)
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from oh_my_minicode.agent import build_agent, build_model
 
 
 @dataclass(slots=True)
@@ -70,3 +84,125 @@ class AcpSessionStore:
 
     def delete(self, session_id: str) -> None:
         self.inner.delete(session_id)
+
+
+class OmnAcpAgent(LangChainAcpAgent):
+    """修正适配器不支持的 ACP 能力、fork 校验和 checkpoint 删除。"""
+
+    def __init__(
+        self,
+        graph_source: FactoryGraphSource,
+        *,
+        config: AdapterConfig,
+        saver: AsyncSqliteSaver,
+        workspace: Path,
+    ) -> None:
+        super().__init__(graph_source, config=config)
+        self._saver = saver
+        self._workspace = workspace
+
+    async def initialize(
+        self,
+        protocol_version: int,
+        client_capabilities: Any = None,
+        client_info: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        response = await super().initialize(
+            protocol_version,
+            client_capabilities=client_capabilities,
+            client_info=client_info,
+            **kwargs,
+        )
+        capabilities = response.agent_capabilities
+        if capabilities is not None:
+            session_capabilities = capabilities.session_capabilities
+            if session_capabilities is not None:
+                session_capabilities = session_capabilities.model_copy(
+                    update={"additional_directories": None}
+                )
+            capabilities = capabilities.model_copy(
+                update={
+                    "mcp_capabilities": None,
+                    "session_capabilities": session_capabilities,
+                }
+            )
+            response = response.model_copy(update={"agent_capabilities": capabilities})
+        return response
+
+    async def delete_session(self, session_id: str, **kwargs: Any) -> Any:
+        await self._saver.adelete_thread(session_id)
+        return await super().delete_session(session_id, **kwargs)
+
+    async def fork_session(
+        self,
+        session_id: str,
+        cwd: str,
+        cursor_id: str | None = None,
+        additional_directories: list[str] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        cwd_path = Path(cwd)
+        if not cwd_path.is_absolute() or cwd_path.resolve() != self._workspace:
+            raise RequestError.invalid_params(
+                {"cwd": "must be an absolute path matching the workspace"}
+            )
+        if additional_directories:
+            raise RequestError.invalid_params(
+                {"additional_directories": "not supported in single-workspace mode"}
+            )
+        return await super().fork_session(
+            session_id,
+            cwd,
+            cursor_id=cursor_id,
+            additional_directories=additional_directories,
+            **kwargs,
+        )
+
+
+def build_acp_agent(
+    workspace: Path,
+    api_key: str,
+    saver: AsyncSqliteSaver,
+    store: AcpSessionStore,
+    model_factory: Callable[[str], Any] | None = None,
+) -> OmnAcpAgent:
+    """构造 ACP agent；saver 和 store 由调用方管理生命周期。"""
+    workspace = workspace.resolve()
+
+    def make_model(session_id: str) -> Any:
+        if model_factory is not None:
+            return model_factory(session_id)
+        return build_model(api_key, session_id)
+
+    def graph_factory(session: AcpSessionContext) -> Any:
+        if not session.cwd.is_absolute() or session.cwd.resolve() != workspace:
+            raise RequestError.invalid_params(
+                {"cwd": "must be an absolute path matching the workspace"}
+            )
+        if session.additional_directories:
+            raise RequestError.invalid_params(
+                {"additional_directories": "not supported in single-workspace mode"}
+            )
+        return build_agent(make_model(session.session_id), workspace, checkpointer=saver)
+
+    config = AdapterConfig(
+        agent_name="omn",
+        agent_title="oh-my-minicode",
+        projection_maps=[DeepAgentsProjectionMap()],
+        approval_bridge=NativeApprovalBridge(enable_persistent_choices=False),
+        session_store=store,
+        replay_history_on_load=True,
+        prompt_capabilities=AdapterPromptCapabilities(
+            audio=False,
+            image=False,
+            embedded_context=True,
+        ),
+    )
+    return OmnAcpAgent(
+        FactoryGraphSource(graph_factory),
+        config=config,
+        saver=saver,
+        workspace=workspace,
+    )
+
