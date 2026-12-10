@@ -225,11 +225,8 @@ def test_build_acp_agent_uses_shared_saver_and_config(tmp_path: Path):
 def test_drain_on_interrupt_consumes_trailing_chunks():
     from oh_my_minicode.acp_server import _DrainOnInterruptGraph
 
-    seen: list[dict[str, Any]] = []
-
     class FakeGraph:
-        async def astream(self, *_args, **kwargs):
-            seen.append(kwargs["config"])
+        async def astream(self, *_args, **_kwargs):
             yield ("", "messages", "before")
             yield ("", "updates", {"__interrupt__": ("one",)})
             yield ("", "messages", "after")
@@ -245,52 +242,6 @@ def test_drain_on_interrupt_consumes_trailing_chunks():
             "before",
             {"__interrupt__": ("one",)},
         ]
-
-    asyncio.run(scenario())
-    assert seen[0]["recursion_limit"] == 100
-
-
-def test_ensure_omn_dir_rejects_resolved_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    outside = tmp_path.parent / "outside-omn"
-    original = Path.resolve
-
-    def fake_resolve(self: Path, *args: Any, **kwargs: Any) -> Path:
-        if self.name == ".omn":
-            return outside
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "resolve", fake_resolve)
-
-    with pytest.raises(RuntimeError, match="escapes the workspace"):
-        acp_server.ensure_omn_dir(tmp_path)
-
-    assert not (tmp_path / ".omn" / ".gitignore").exists()
-
-
-def test_build_acp_agent_caches_graph_per_session(tmp_path: Path):
-    store, _ = _store(tmp_path)
-    calls: list[str] = []
-
-    async def scenario() -> None:
-        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
-            def model_factory(session_id: str) -> FakeModel:
-                calls.append(session_id)
-                return FakeModel(responses=[_final()])
-
-            agent = build_acp_agent(tmp_path, "key", saver, store, model_factory=model_factory)
-            session = _session(tmp_path)
-
-            first = await agent._graph_source.get_graph(session)
-            second = await agent._graph_source.get_graph(session)
-
-            assert first is second
-            assert calls == ["session-1"]
-
-            await agent._graph_source.close_session(session)
-            assert not agent._graph_source._graphs
-            third = await agent._graph_source.get_graph(session)
-            assert third is not first
-            assert calls == ["session-1", "session-1"]
 
     asyncio.run(scenario())
 
@@ -417,21 +368,6 @@ def test_serve_rejects_linked_database(
         Path,
         "is_symlink",
         lambda self: self.name == "acp.sqlite",
-    )
-
-    with pytest.raises(RuntimeError, match="linked ACP path"):
-        asyncio.run(serve(tmp_path, "key"))
-
-
-def test_serve_rejects_linked_database_sidecar(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    (tmp_path / ".omn").mkdir()
-    monkeypatch.setattr(
-        Path,
-        "is_symlink",
-        lambda self: self.name == "acp.sqlite-wal",
     )
 
     with pytest.raises(RuntimeError, match="linked ACP path"):
@@ -576,66 +512,6 @@ def test_acp_batch_permission_mixed_decisions(tmp_path: Path):
             assert len(client.permission_requests) == 2
             assert (tmp_path / "batch-ran.txt").read_text(encoding="utf-8") == "ok"
             assert not (tmp_path / "batch.txt").exists()
-
-    asyncio.run(scenario())
-
-
-def test_acp_parallel_subagent_approvals_resume_by_id(tmp_path: Path):
-    async def scenario() -> None:
-        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
-            store, _ = _store(tmp_path)
-            two_tasks = AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "task",
-                        "args": {"description": "run one", "subagent_type": "general-purpose"},
-                        "id": "t1",
-                        "type": "tool_call",
-                    },
-                    {
-                        "name": "task",
-                        "args": {"description": "run two", "subagent_type": "general-purpose"},
-                        "id": "t2",
-                        "type": "tool_call",
-                    },
-                ],
-            )
-            model = FakeModel(
-                responses=[
-                    two_tasks,
-                    _tool_call(
-                        "execute",
-                        {"command": "python -c \"open('one.txt','w').write('1')\""},
-                        "c1",
-                    ),
-                    _tool_call(
-                        "execute",
-                        {"command": "python -c \"open('two.txt','w').write('2')\""},
-                        "c2",
-                    ),
-                    _final("sub one done"),
-                    _final("sub two done"),
-                    _final("parent done"),
-                ]
-            )
-            agent = build_acp_agent(
-                tmp_path, "key", saver, store, model_factory=lambda _sid: model
-            )
-            client = RecordingClient()
-            client.queue_permission("allow_once")
-            client.queue_permission("allow_once")
-            agent.on_connect(client)
-            session = await agent.new_session(cwd=str(tmp_path))
-
-            with pytest.raises(RequestError):
-                await agent.prompt(
-                    session_id=session.session_id,
-                    prompt=[TextContentBlock(type="text", text="go")],
-                )
-
-            assert not (tmp_path / "one.txt").exists()
-            assert not (tmp_path / "two.txt").exists()
 
     asyncio.run(scenario())
 

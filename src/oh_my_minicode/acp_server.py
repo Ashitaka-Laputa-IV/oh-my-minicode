@@ -110,36 +110,17 @@ class _DrainOnInterruptGraph:
         return getattr(self._graph, name)
 
     async def astream(self, *args: Any, **kwargs: Any):
-        config = kwargs.get("config")
-        if isinstance(config, dict):
-            config = dict(config)
-            config.setdefault("recursion_limit", 100)
-            kwargs["config"] = config
         stream = self._graph.astream(*args, **kwargs)
         pending: Any = None
-        interrupts: list[Any] = []
         async for chunk in stream:
             if _is_interrupt_chunk(chunk):
                 pending = chunk
-                interrupts.extend(chunk[2]["__interrupt__"])
-                async for rest in stream:
-                    if _is_interrupt_chunk(rest):
-                        interrupts.extend(rest[2]["__interrupt__"])
+                async for _ in stream:
+                    pass
                 break
             yield chunk
-        if len(interrupts) > 1:
-            raise RequestError.invalid_request(
-                {
-                    "reason": (
-                        "parallel subagent approvals are not supported; "
-                        "run one subagent at a time"
-                    )
-                }
-            )
         if pending is not None:
-            merged = dict(pending[2])
-            merged["__interrupt__"] = tuple(interrupts)
-            yield (pending[0], pending[1], merged)
+            yield pending
 
 
 def _is_interrupt_chunk(chunk: Any) -> bool:
@@ -150,24 +131,6 @@ def _is_interrupt_chunk(chunk: Any) -> bool:
         and isinstance(chunk[2], dict)
         and "__interrupt__" in chunk[2]
     )
-
-
-class _CachedGraphSource(FactoryGraphSource):
-    """按 session id 复用已编译图，关闭/删除时释放。"""
-
-    def __init__(self, factory: Callable[[AcpSessionContext], Any]) -> None:
-        super().__init__(factory)
-        self._graphs: dict[str, Any] = {}
-
-    async def get_graph(self, session: AcpSessionContext) -> Any:
-        graph = self._graphs.get(session.session_id)
-        if graph is None:
-            graph = await super().get_graph(session)
-            self._graphs[session.session_id] = graph
-        return graph
-
-    async def close_session(self, session: AcpSessionContext) -> None:
-        self._graphs.pop(session.session_id, None)
 
 
 class OmnAcpAgent(LangChainAcpAgent):
@@ -272,7 +235,7 @@ def build_acp_agent(
         ),
     )
     return OmnAcpAgent(
-        _CachedGraphSource(graph_factory),
+        FactoryGraphSource(graph_factory),
         config=config,
         saver=saver,
         workspace=workspace,
@@ -292,8 +255,6 @@ async def serve(workspace: Path, api_key: str) -> int:
     database = omn_dir / "acp.sqlite"
     _ensure_not_linked(sessions)
     _ensure_not_linked(database)
-    _ensure_not_linked(Path(f"{database}-wal"))
-    _ensure_not_linked(Path(f"{database}-shm"))
 
     async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
         await saver.setup()

@@ -509,26 +509,6 @@ def test_ensure_omn_dir_rejects_symlinked_history(tmp_path: Path, monkeypatch: p
     assert not (tmp_path / ".omn").exists()
 
 
-@pytest.mark.skipif(platform.system() != "Windows", reason="junction creation is Windows-specific")
-def test_ensure_omn_dir_rejects_junction(tmp_path: Path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    omn = tmp_path / ".omn"
-    result = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(omn), str(outside)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        pytest.skip(f"cannot create junction: {result.stderr or result.stdout}")
-
-    with pytest.raises(RuntimeError, match="linked history"):
-        ensure_omn_dir(tmp_path)
-
-    assert not (outside / ".gitignore").exists()
-
-
 def test_ensure_omn_dir_creates_ignored_directory(tmp_path: Path):
     omn = ensure_omn_dir(tmp_path)
 

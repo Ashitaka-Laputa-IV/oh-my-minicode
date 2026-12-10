@@ -279,15 +279,11 @@ def _session_filename(session: str) -> str:
 
 
 def ensure_omn_dir(resolved_path: Path) -> Path:
-    """创建并校验工作区的 `.omn` 目录，拒绝链接或越界路径。"""
+    """创建并校验工作区的 `.omn` 目录。"""
     omn_dir = resolved_path / ".omn"
-    if omn_dir.is_symlink() or omn_dir.is_junction():
-        raise RuntimeError(f"refusing to use a linked history directory: {omn_dir}")
+    if omn_dir.is_symlink():
+        raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
     omn_dir.mkdir(parents=True, exist_ok=True)
-    resolved_omn = omn_dir.resolve()
-    workspace = resolved_path.resolve()
-    if not resolved_omn.is_relative_to(workspace) or resolved_omn == workspace:
-        raise RuntimeError(f"history directory escapes the workspace: {omn_dir}")
     gitignore = omn_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
