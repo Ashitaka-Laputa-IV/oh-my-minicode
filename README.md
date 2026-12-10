@@ -130,11 +130,11 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 在 `--path` 下建 `.omn/mcp.json` 就会加载 MCP server。`omn` 首次运行时会写 `.omn/.gitignore`，但仓库仍可能自带这个文件；不要把配置提交到仓库。示例见 [`docs/mcp.example.json`](docs/mcp.example.json)，复制为 `<path>/.omn/mcp.json` 后按需修改。
 
-- 只支持 streamable HTTP（`url`，http/https）；不支持 `command`/`args` 的 stdio server。
+- 只支持 `url`（http/https，streamable HTTP）；不支持 stdio 或 `transport` 配置。
 - 工具名加 `<server>_` 前缀，例如 `docs_search_docs_by_lang_chain`，避免和内置工具重名。
 - 所有 MCP 工具调用前都会暂停审批，和 `execute` 等工具一样；非终端没有 `--yes` 时默认拒绝。
 - 启动时连接并发现工具。任一 server 失败或工具重名，`omn` 会在开始任务前退出 2。
-- 每次工具调用使用同一个后台 MCP 循环。需要用户输入的 MCP 请求会自动 decline，调用继续。
+- MCP 调用串行执行；需要用户输入的 MCP 请求会自动 decline，调用继续。
 - 启动时会连接配置里的 URL；只在你信任的仓库里使用。工具描述会进入模型上下文。
 
 ## 上下文压缩

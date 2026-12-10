@@ -135,7 +135,7 @@ def test_tool_error_keeps_error_status(tmp_path: Path, monkeypatch: pytest.Monke
     assert result.content == "boom"
 
 
-def test_parallel_calls_share_one_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_concurrent_calls_complete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _write_config(tmp_path, {"mcpServers": {"srv": {"url": "http://x"}}})
     _install_adapter(monkeypatch, [_tool(coroutine=_slow_echo)])
     tools = load_mcp_tools(tmp_path)
@@ -198,7 +198,7 @@ def test_stdio_command_is_rejected(tmp_path: Path):
         {"mcpServers": {"srv": {"command": "python", "args": ["server.py"]}}},
     )
 
-    with pytest.raises(MCPSetupError, match="只支持 HTTP/HTTPS"):
+    with pytest.raises(MCPSetupError, match="只支持 url"):
         load_mcp_tools(tmp_path)
 
 
@@ -224,13 +224,13 @@ def test_malformed_url_is_rejected(tmp_path: Path):
         load_mcp_tools(tmp_path)
 
 
-def test_sse_transport_is_rejected(tmp_path: Path):
+def test_transport_key_is_rejected(tmp_path: Path):
     _write_config(
         tmp_path,
         {"mcpServers": {"srv": {"url": "http://x/sse", "transport": "sse"}}},
     )
 
-    with pytest.raises(MCPSetupError, match="只支持 streamable HTTP"):
+    with pytest.raises(MCPSetupError, match="只支持 url"):
         load_mcp_tools(tmp_path)
 
 

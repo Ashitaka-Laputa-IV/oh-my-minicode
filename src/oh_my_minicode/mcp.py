@@ -30,8 +30,7 @@ _RESERVED_TOOL_NAMES = frozenset(
     }
 )
 
-_LOOP: asyncio.AbstractEventLoop | None = None
-_LOOP_LOCK = threading.Lock()
+_CALL_LOCK = threading.Lock()
 
 
 class MCPSetupError(RuntimeError):
@@ -39,22 +38,13 @@ class MCPSetupError(RuntimeError):
 
 
 def _run(coro: Any) -> Any:
-    """在专用后台 loop 上执行 MCP 协程。
+    """串行执行 MCP 协程，避免并发调用在共享 client 上互相踩。"""
+    with _CALL_LOCK:
+        return asyncio.run(coro)
 
-    发现和每次工具调用共用同一个 loop；同步工具在 ToolNode 的线程里调用，
-    这里的 future.result() 只阻塞当前调用线程。
-    """
-    global _LOOP
-    with _LOOP_LOCK:
-        if _LOOP is None or _LOOP.is_closed():
-            _LOOP = asyncio.new_event_loop()
-            threading.Thread(
-                target=_LOOP.run_forever,
-                name="omn-mcp",
-                daemon=True,
-            ).start()
-        loop = _LOOP
-    return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def load_config(workspace: Path) -> dict[str, Any]:
@@ -62,9 +52,9 @@ def load_config(workspace: Path) -> dict[str, Any]:
     omn_dir = workspace / ".omn"
     path = workspace / ".omn/mcp.json"
     # 和 build_checkpointer 一致：符号链接可能把配置指向工作区外。
-    if omn_dir.is_symlink() or (hasattr(omn_dir, "is_junction") and omn_dir.is_junction()):
+    if _is_link(omn_dir):
         raise MCPSetupError(f"拒绝使用符号链接的 MCP 目录：{omn_dir}")
-    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+    if _is_link(path):
         raise MCPSetupError(f"拒绝使用符号链接的 MCP 配置：{path}")
     if not path.exists():
         return {}
@@ -83,8 +73,8 @@ def load_config(workspace: Path) -> dict[str, Any]:
             raise MCPSetupError(f"MCP server 名不合法：{name!r}；只允许字母、数字、_ 和 -")
         if not isinstance(server, dict):
             raise MCPSetupError(f"MCP server {name!r} 的配置必须是对象")
-        if "command" in server or "args" in server:
-            raise MCPSetupError(f"MCP server {name!r} 只支持 HTTP/HTTPS，不支持 command/args")
+        if {"command", "args", "transport"} & server.keys():
+            raise MCPSetupError(f"MCP server {name!r} 只支持 url")
         url = server.get("url")
         if not isinstance(url, str) or not url.strip():
             raise MCPSetupError(f"MCP server {name!r} 必须提供 url")
@@ -94,11 +84,8 @@ def load_config(workspace: Path) -> dict[str, Any]:
             raise MCPSetupError(f"MCP server {name!r} 的 url 无法解析：{exc}") from exc
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise MCPSetupError(f"MCP server {name!r} 的 url 必须是 http/https")
-        transport = server.get("transport")
-        if transport not in {None, "http", "streamable-http"}:
-            raise MCPSetupError(f"MCP server {name!r} 只支持 streamable HTTP")
         # 固定成 streamable HTTP，避免 FastMCP 从 /sse URL 推断出旧 SSE。
-        validated[name] = {**server, "transport": transport or "http"}
+        validated[name] = {**server, "transport": "http"}
     return validated
 
 
@@ -106,13 +93,8 @@ def load_mcp_tools(workspace: Path) -> list[BaseTool]:
     """加载工作区配置里的 MCP 工具；没有配置时返回空列表。"""
     try:
         servers = load_config(workspace)
-    except MCPSetupError:
-        raise
-    except Exception as exc:
-        raise MCPSetupError(f"加载 MCP 配置失败：{exc}") from exc
-    if not servers:
-        return []
-    try:
+        if not servers:
+            return []
         tools = _run(_discover(servers))
     except MCPSetupError:
         raise
