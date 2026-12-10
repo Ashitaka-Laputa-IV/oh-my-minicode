@@ -21,6 +21,7 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
+    ensure_omn_dir,
     shell_env,
 )
 
@@ -497,6 +498,43 @@ def test_build_checkpointer_does_not_overwrite_existing_gitignore(tmp_path: Path
         pass
 
     assert (omn / ".gitignore").read_text(encoding="utf-8") == "custom\n"
+
+
+def test_ensure_omn_dir_rejects_symlinked_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == ".omn")
+
+    with pytest.raises(RuntimeError, match="linked history"):
+        ensure_omn_dir(tmp_path)
+
+    assert not (tmp_path / ".omn").exists()
+
+
+@pytest.mark.skipif(platform.system() != "Windows", reason="junction creation is Windows-specific")
+def test_ensure_omn_dir_rejects_junction(tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    omn = tmp_path / ".omn"
+    result = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(omn), str(outside)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.skip(f"cannot create junction: {result.stderr or result.stdout}")
+
+    with pytest.raises(RuntimeError, match="linked history"):
+        ensure_omn_dir(tmp_path)
+
+    assert not (outside / ".gitignore").exists()
+
+
+def test_ensure_omn_dir_creates_ignored_directory(tmp_path: Path):
+    omn = ensure_omn_dir(tmp_path)
+
+    assert omn == tmp_path / ".omn"
+    assert omn.is_dir()
+    assert (omn / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
 def test_checkpoint_database_is_git_ignored(tmp_path: Path):
