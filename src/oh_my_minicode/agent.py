@@ -260,11 +260,6 @@ def build_agent(
                 paths=["/.env", "/.git", "/.git/**"],
                 mode="deny",
             ),
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=["/.omn", "/.omn/**"],
-                mode="deny",
-            ),
         ],
         middleware=[memory, shell_policy, compact],
         skills=skills,

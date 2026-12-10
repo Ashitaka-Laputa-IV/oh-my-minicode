@@ -698,35 +698,6 @@ def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
     assert (tmp_path / "apps" / ".env").read_text(encoding="utf-8") == "NESTED=1"
 
 
-def test_file_permissions_deny_omn_config(tmp_path: Path):
-    (tmp_path / ".omn").mkdir()
-    config = tmp_path / ".omn" / "mcp.json"
-    config.write_text('{"TOKEN": "secret"}', encoding="utf-8")
-    fake = FakeModel(
-        responses=[
-            _tool_call("read_file", {"file_path": "/.omn/mcp.json"}, "c1"),
-            _tool_call(
-                "write_file",
-                {"file_path": "/.omn/mcp.json", "content": "{}"},
-                "c2",
-            ),
-            _tool_call("delete", {"file_path": "/.omn/mcp.json"}, "c3"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, use_approval=False)
-    final, progress = _run(agent, "files")
-
-    assert final == "done"
-    assert "permission denied" in progress.lower()
-    for tool_name in ("read_file", "write_file", "delete"):
-        messages = _tool_messages(fake, tool_name)
-        assert messages
-        assert all(message.status == "error" for message in messages)
-        assert "secret" not in str(messages)
-    assert config.read_text(encoding="utf-8") == '{"TOKEN": "secret"}'
-
-
 def test_file_permissions_allow_build_and_example(tmp_path: Path):
     (tmp_path / "build").mkdir()
     (tmp_path / "build" / "out.txt").write_text("BUILD-OK", encoding="utf-8")
