@@ -284,6 +284,8 @@ def ensure_omn_dir(resolved_path: Path) -> Path:
     if omn_dir.is_symlink():
         raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
     omn_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        omn_dir.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
     gitignore = omn_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")

@@ -1,5 +1,6 @@
 """ACP server 的会话存储与运行时接线。"""
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -254,8 +255,12 @@ async def serve(workspace: Path, api_key: str) -> int:
     _ensure_not_linked(database)
 
     async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+        if os.name != "nt":
+            database.chmod(0o600)
         await saver.setup()
         store = AcpSessionStore(FileSessionStore(sessions), workspace)
+        if os.name != "nt":
+            sessions.chmod(0o700)
         agent = build_acp_agent(workspace, api_key, saver, store)
         await run_agent(agent, use_unstable_protocol=True)
     return 0

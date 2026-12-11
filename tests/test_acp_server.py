@@ -1,5 +1,7 @@
 import asyncio
 import json
+import stat
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -342,6 +344,23 @@ def test_serve_runs_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
     assert isinstance(calls[0][0], OmnAcpAgent)
     assert calls[0][1] == {"use_unstable_protocol": True}
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
+def test_serve_restricts_artifact_permissions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fake_run_agent(_agent: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    asyncio.run(serve(tmp_path, "key"))
+
+    assert stat.S_IMODE((tmp_path / ".omn").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / ".omn" / "acp-sessions").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / ".omn" / "acp.sqlite").stat().st_mode) == 0o600
 
 
 def test_serve_rejects_linked_session_directory(

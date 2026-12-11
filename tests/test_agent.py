@@ -1,6 +1,7 @@
 ﻿import io
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -515,6 +516,15 @@ def test_ensure_omn_dir_creates_ignored_directory(tmp_path: Path):
     assert omn == tmp_path / ".omn"
     assert omn.is_dir()
     assert (omn / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
+def test_ensure_omn_dir_restricts_permissions(tmp_path: Path):
+    (tmp_path / ".omn").mkdir(mode=0o777)
+
+    omn = ensure_omn_dir(tmp_path)
+
+    assert stat.S_IMODE(omn.stat().st_mode) == 0o700
 
 
 def test_checkpoint_database_is_git_ignored(tmp_path: Path):

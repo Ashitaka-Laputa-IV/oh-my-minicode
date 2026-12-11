@@ -68,7 +68,7 @@ Zed 的 `settings.json` 示例（按实际路径替换）：
 
 ACP 模式复用现有工具、shell 策略、文件权限和审批。`execute`、`write_file`、`edit_file`、`delete` 会在编辑器里弹权限卡，一次批准只对本次调用有效；不提供 always-allow。`--yes` 和 `--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
 
-会话记录保存在 `<workspace>/.omn/acp-sessions`，图状态保存在 `<workspace>/.omn/acp.sqlite`，两者都被 `.omn/.gitignore` 忽略。`session/load` 在 server 重启后恢复模型上下文；`session/close` 保留历史，`session/delete` 删除会话和对应 checkpoint。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。ACP 传入的 MCP server 描述符不会连接，也不会写进会话文件。
+会话记录保存在 `<workspace>/.omn/acp-sessions`，图状态保存在 `<workspace>/.omn/acp.sqlite`，两者都被 `.omn/.gitignore` 忽略。`session/load` 在 server 重启后恢复模型上下文；`session/close` 保留历史，`session/delete` 删除会话和对应 checkpoint。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 和 `acp-sessions` 收紧到 0700，`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。ACP 传入的 MCP server 描述符不会连接，也不会写进会话文件。
 
 已知限制：
 
