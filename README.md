@@ -72,7 +72,10 @@ ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 
 
 已知限制：
 
-- `deepagents-acp` 0.1.0 仍是早期版本；本 PR 验证了 `session/new`、prompt 和 `session/load`，没有真实编辑器冒烟，cancel 也未做专项测试。
+- `deepagents-acp` 0.1.0 仍是早期版本；本 PR 验证了 `session/new`、prompt 和 `session/load`，没有真实编辑器冒烟，cancel 也未做专项测试。cancel 只在流式 chunk 之间检查，正在执行的工具或待审批的权限卡不会被立即中断。
+- 依赖 elicitation 的 MCP 工具没有接入 ACP 回调；遇到时可能重复提示或卡住，移除该 server 或重启会话。
+- `.omn/mcp.json` 在 server 启动时加载；修改后需要重启 server。
+- 同一会话内修改 `skills/` 后需要新会话或重启 server 才生效。
 - 同一工作区只运行一个 ACP server；Windows 没有跨进程会话锁。
 - 不承诺 `session/delete`、fork 或 list；适配器未广告这些能力。
 - 权限卡显示原始参数，按敏感信息处理。

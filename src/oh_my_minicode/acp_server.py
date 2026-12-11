@@ -18,14 +18,15 @@ def _validate_request(
     additional_directories: object,
     mcp_servers: object,
     workspace: Path,
-) -> None:
-    """校验 ACP 会话只使用 server 的工作区。"""
+) -> Path:
+    """校验 ACP 会话只使用 server 的工作区，返回解析后的 cwd。"""
     cwd_path = Path(cwd)
     if not cwd_path.is_absolute():
         raise RequestError.invalid_params(
             {"cwd": "must be an absolute path matching the workspace"}
         )
-    if cwd_path != workspace and cwd_path.resolve() != workspace:
+    resolved = cwd_path.resolve()
+    if resolved != workspace:
         raise RequestError.invalid_params(
             {"cwd": "must be an absolute path matching the workspace"}
         )
@@ -37,6 +38,7 @@ def _validate_request(
         raise RequestError.invalid_params(
             {"mcp_servers": "not supported in single-workspace mode"}
         )
+    return resolved
 
 
 class OmnAcpServer(AgentServerACP):
@@ -86,7 +88,7 @@ class OmnAcpServer(AgentServerACP):
         **kwargs: Any,
     ) -> Any:
         """在创建工作区会话前校验 cwd 和附加资源。"""
-        _validate_request(cwd, additional_directories, mcp_servers, self._workspace)
+        cwd = str(_validate_request(cwd, additional_directories, mcp_servers, self._workspace))
         return await super().new_session(
             cwd,
             additional_directories=additional_directories,
@@ -103,7 +105,7 @@ class OmnAcpServer(AgentServerACP):
         **kwargs: Any,
     ) -> Any:
         """恢复会话前重新校验工作区。"""
-        _validate_request(cwd, additional_directories, mcp_servers, self._workspace)
+        cwd = str(_validate_request(cwd, additional_directories, mcp_servers, self._workspace))
         return await super().load_session(
             cwd,
             session_id,
@@ -152,7 +154,13 @@ async def serve(
     workspace = workspace.resolve()
     omn_dir = ensure_omn_dir(workspace)
     database = omn_dir / "acp.sqlite"
-    _ensure_not_linked(database)
+    for path in (
+        database,
+        database.with_name(f"{database.name}-wal"),
+        database.with_name(f"{database.name}-shm"),
+        database.with_name(f"{database.name}-journal"),
+    ):
+        _ensure_not_linked(path)
 
     async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
         if os.name != "nt":

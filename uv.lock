@@ -1386,6 +1386,7 @@ name = "oh-my-minicode"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "agent-client-protocol" },
     { name = "deepagents" },
     { name = "deepagents-acp" },
     { name = "langchain", extra = ["mcp"] },
@@ -1404,6 +1405,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agent-client-protocol", specifier = ">=1.0,<2" },
     { name = "deepagents", specifier = ">=0.7.44,<0.8" },
     { name = "deepagents-acp", specifier = "==0.1.0" },
     { name = "langchain", extras = ["mcp"], specifier = ">=1.5.2,<2" },

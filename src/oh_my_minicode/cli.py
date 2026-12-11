@@ -32,7 +32,7 @@ KEY_ENV = "OPENCODE_GO_API_KEY"
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omn",
-        description="在工作区中运行代码代理（一次性任务或交互式 REPL）。",
+        description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
         epilog=(
             f"运行前请设置 {KEY_ENV}。"
             "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-i",
         "--interactive",
         action="store_true",
-        help="启动交互式 REPL；与 --task 二选一。",
+        help="启动交互式 REPL；与 --task、--acp 互斥。",
     )
     task.add_argument(
         "--acp",

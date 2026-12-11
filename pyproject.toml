@@ -5,6 +5,7 @@ description = "A code-agent built with deepagents"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "agent-client-protocol>=1.0,<2",
     "deepagents>=0.7.44,<0.8",
     "deepagents-acp==0.1.0",
     "langchain-openai>=1.8.7",
