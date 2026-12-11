@@ -345,7 +345,11 @@ def test_new_session_accepts_resolved_equivalent_cwd(tmp_path: Path):
             await saver.setup()
             agent = _server(tmp_path, saver, FakeModel(responses=[_final()]))
             session = await agent.new_session(cwd=str(tmp_path / "nested" / ".."))
-            assert session.session_id
+            loaded = await agent.load_session(
+                cwd=str(tmp_path),
+                session_id=session.session_id,
+            )
+            assert loaded is not None
 
     asyncio.run(scenario())
 
