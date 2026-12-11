@@ -260,6 +260,36 @@ def test_build_acp_agent_uses_default_model_factory(tmp_path: Path):
     asyncio.run(scenario())
 
 
+def test_build_acp_agent_forwards_extra_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    store, _ = _store(tmp_path)
+    tool = object()
+    seen: list[Any] = []
+
+    def fake_build_agent(*_args: Any, **kwargs: Any) -> object:
+        seen.append(kwargs.get("extra_tools"))
+        return object()
+
+    monkeypatch.setattr(acp_server, "build_agent", fake_build_agent)
+
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            agent = build_acp_agent(
+                tmp_path,
+                "key",
+                saver,
+                store,
+                model_factory=lambda _session_id: object(),
+                extra_tools=[tool],
+            )
+            await agent._graph_source.get_graph(_session(tmp_path))
+
+    asyncio.run(scenario())
+    assert seen == [[tool]]
+
+
 def test_build_acp_agent_rejects_bad_sessions(tmp_path: Path):
     store, _ = _store(tmp_path)
 

@@ -1,7 +1,7 @@
 """ACP server 的会话存储与运行时接线。"""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -204,6 +204,7 @@ def build_acp_agent(
     saver: AsyncSqliteSaver,
     store: AcpSessionStore,
     model_factory: Callable[[str], Any] | None = None,
+    extra_tools: Sequence[Any] = (),
 ) -> OmnAcpAgent:
     """构造 ACP agent；saver 和 store 由调用方管理生命周期。"""
     workspace = workspace.resolve()
@@ -216,7 +217,12 @@ def build_acp_agent(
     def graph_factory(session: AcpSessionContext) -> Any:
         _validate_workspace(session.cwd, session.additional_directories, workspace)
         return _DrainOnInterruptGraph(
-            build_agent(make_model(session.session_id), workspace, checkpointer=saver)
+            build_agent(
+                make_model(session.session_id),
+                workspace,
+                checkpointer=saver,
+                extra_tools=extra_tools,
+            )
         )
 
     config = AdapterConfig(
@@ -245,7 +251,11 @@ def _ensure_not_linked(path: Path) -> None:
         raise RuntimeError(f"refusing to use a linked ACP path: {path}")
 
 
-async def serve(workspace: Path, api_key: str) -> int:
+async def serve(
+    workspace: Path,
+    api_key: str,
+    extra_tools: Sequence[Any] = (),
+) -> int:
     """在 stdio 上运行 ACP server；正常 EOF 返回 0。"""
     workspace = workspace.resolve()
     omn_dir = ensure_omn_dir(workspace)
@@ -256,12 +266,13 @@ async def serve(workspace: Path, api_key: str) -> int:
 
     async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
         if os.name != "nt":
+            # acp.sqlite 存着会话 checkpoint 明文，只允许属主读写
             database.chmod(0o600)
         await saver.setup()
         store = AcpSessionStore(FileSessionStore(sessions), workspace)
         if os.name != "nt":
             sessions.chmod(0o700)
-        agent = build_acp_agent(workspace, api_key, saver, store)
+        agent = build_acp_agent(workspace, api_key, saver, store, extra_tools=extra_tools)
         await run_agent(agent, use_unstable_protocol=True)
     return 0
 

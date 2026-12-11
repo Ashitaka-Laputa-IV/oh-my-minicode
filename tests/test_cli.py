@@ -2,6 +2,7 @@ import io
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -858,10 +859,10 @@ def test_acp_dispatches_to_serve(
     capsys,
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
-    calls: list[tuple[Path, str]] = []
+    calls: list[tuple[Path, str, list[Any]]] = []
 
-    async def fake_serve(path: Path, api_key: str) -> int:
-        calls.append((path, api_key))
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+        calls.append((path, api_key, extra_tools))
         return 0
 
     monkeypatch.setattr(acp_server, "serve", fake_serve)
@@ -870,9 +871,50 @@ def test_acp_dispatches_to_serve(
 
     captured = capsys.readouterr()
     assert code == 0
-    assert calls == [(tmp_path.resolve(), "dummy")]
+    assert calls == [(tmp_path.resolve(), "dummy", [])]
     assert captured.out == ""
     assert "非交互环境" not in captured.err
+
+
+def test_acp_passes_mcp_tools_to_serve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    tool = object()
+    monkeypatch.setattr(cli, "load_mcp_tools", lambda _path: [tool])
+    calls: list[list[Any]] = []
+
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+        calls.append(extra_tools)
+        return 0
+
+    monkeypatch.setattr(acp_server, "serve", fake_serve)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    assert code == 0
+    assert calls == [[tool]]
+
+
+def test_acp_reports_mcp_setup_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    def broken(path: Path):
+        raise RuntimeError("MCP 配置坏了")
+
+    monkeypatch.setattr(cli, "load_mcp_tools", broken)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "MCP 配置坏了" in captured.err
 
 
 def test_acp_error_maps_to_exit_one(
@@ -882,7 +924,7 @@ def test_acp_error_maps_to_exit_one(
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
 
-    async def fake_serve(path: Path, api_key: str) -> int:
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(acp_server, "serve", fake_serve)

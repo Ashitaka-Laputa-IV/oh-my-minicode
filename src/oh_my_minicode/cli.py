@@ -271,15 +271,16 @@ def main(argv: list[str] | None = None) -> int:
     decide = _make_decider(args.yes, tty, err_console)
 
     try:
+        mcp_tools = load_mcp_tools(path)
+    except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
+        _print_error(err_console, str(exc))
+        return 2
+
+    try:
         if args.acp:
             from oh_my_minicode import acp_server
 
-            return asyncio.run(acp_server.serve(path, api_key))
-        try:
-            mcp_tools = load_mcp_tools(path)
-        except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
-            _print_error(err_console, str(exc))
-            return 2
+            return asyncio.run(acp_server.serve(path, api_key, mcp_tools))
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
