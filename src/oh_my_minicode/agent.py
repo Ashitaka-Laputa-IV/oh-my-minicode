@@ -181,8 +181,8 @@ def build_system_prompt(resolved_path: Path) -> str:
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
         命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
-        {"、".join(GATED_TOOLS)} 由外层 CLI 在执行前处理审批；交互终端会询问用户，非交互或 --yes 时可能自动处理。
-        MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层 CLI 审批。
+        {"、".join(GATED_TOOLS)} 由外层客户端在执行前处理审批；交互环境会询问用户，非交互或自动批准模式可能直接执行。
+        MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。
         工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
         不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
         当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
@@ -278,6 +278,20 @@ def _session_filename(session: str) -> str:
     return f"{safe}-{digest}.sqlite"
 
 
+def ensure_omn_dir(resolved_path: Path) -> Path:
+    """创建并校验工作区的 `.omn` 目录；POSIX 下收紧到 0700。"""
+    omn_dir = resolved_path / ".omn"
+    if omn_dir.is_symlink() or omn_dir.is_junction():
+        raise RuntimeError(f"refusing to use a linked history directory: {omn_dir}")
+    omn_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        omn_dir.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
+    gitignore = omn_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
+    return omn_dir
+
+
 @contextmanager
 def build_checkpointer(
     resolved_path: Path,
@@ -287,13 +301,7 @@ def build_checkpointer(
 
     每个会话使用独立数据库，避免多个会话同时写同一个文件触发锁。
     """
-    omn_dir = resolved_path / ".omn"
-    if omn_dir.is_symlink():
-        raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
-    omn_dir.mkdir(parents=True, exist_ok=True)
-    gitignore = omn_dir / ".gitignore"
-    if not gitignore.exists():
-        gitignore.write_text("*\n", encoding="utf-8")
+    omn_dir = ensure_omn_dir(resolved_path)
     db_path = omn_dir / _session_filename(session)
     with SqliteSaver.from_conn_string(str(db_path)) as saver:
         yield saver
