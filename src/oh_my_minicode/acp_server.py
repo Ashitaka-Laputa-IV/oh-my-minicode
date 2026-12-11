@@ -19,7 +19,10 @@ def _validate_request(
     mcp_servers: object,
     workspace: Path,
 ) -> Path:
-    """校验 ACP 会话只使用 server 的工作区，返回解析后的 cwd。"""
+    """校验 ACP 会话只使用 server 的工作区，返回解析后的 cwd。
+
+    ACP 客户端传入的附加目录和 MCP 描述符由适配器忽略，不连接也不落盘。
+    """
     cwd_path = Path(cwd)
     if not cwd_path.is_absolute():
         raise RequestError.invalid_params(
@@ -29,14 +32,6 @@ def _validate_request(
     if resolved != workspace:
         raise RequestError.invalid_params(
             {"cwd": "must be an absolute path matching the workspace"}
-        )
-    if additional_directories:
-        raise RequestError.invalid_params(
-            {"additional_directories": "not supported in single-workspace mode"}
-        )
-    if mcp_servers:
-        raise RequestError.invalid_params(
-            {"mcp_servers": "not supported in single-workspace mode"}
         )
     return resolved
 
@@ -128,7 +123,11 @@ def build_acp_server(
 
     def graph_factory(context: AgentSessionContext) -> Any:
         _validate_request(context.cwd, (), (), workspace)
-        model = model_factory() if model_factory is not None else build_model(api_key, None)
+        model = (
+            model_factory()
+            if model_factory is not None
+            else build_model(api_key, f"acp:{workspace}")
+        )
         return build_agent(
             model,
             workspace,

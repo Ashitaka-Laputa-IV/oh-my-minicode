@@ -64,7 +64,7 @@ Zed 的 `settings.json` 示例（按实际路径替换）：
 }
 ```
 
-也可以先安装 `omn`，然后把 `command` 直接设为 `omn`，`args` 只保留 `--acp --path <工作区>`。编辑器传入的 `cwd` 必须等于 `--path`；`additional_directories` 和 ACP 传入的 MCP server 描述符会被拒绝。`--yes`、`--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
+也可以先安装 `omn`，然后把 `command` 直接设为 `omn`，`args` 只保留 `--acp --path <工作区>`。编辑器传入的 `cwd` 必须等于 `--path`；`additional_directories` 和 ACP 传入的 MCP server 描述符会被忽略，不会连接或写进会话文件。`--yes`、`--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
 
 ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具会照常加载；权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。
 
