@@ -278,6 +278,20 @@ def _session_filename(session: str) -> str:
     return f"{safe}-{digest}.sqlite"
 
 
+def ensure_omn_dir(resolved_path: Path) -> Path:
+    """创建并校验工作区的 `.omn` 目录。"""
+    omn_dir = resolved_path / ".omn"
+    if omn_dir.is_symlink():
+        raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
+    omn_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        omn_dir.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
+    gitignore = omn_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
+    return omn_dir
+
+
 @contextmanager
 def build_checkpointer(
     resolved_path: Path,
@@ -287,13 +301,7 @@ def build_checkpointer(
 
     每个会话使用独立数据库，避免多个会话同时写同一个文件触发锁。
     """
-    omn_dir = resolved_path / ".omn"
-    if omn_dir.is_symlink():
-        raise RuntimeError(f"refusing to use a symlinked history directory: {omn_dir}")
-    omn_dir.mkdir(parents=True, exist_ok=True)
-    gitignore = omn_dir / ".gitignore"
-    if not gitignore.exists():
-        gitignore.write_text("*\n", encoding="utf-8")
+    omn_dir = ensure_omn_dir(resolved_path)
     db_path = omn_dir / _session_filename(session)
     with SqliteSaver.from_conn_string(str(db_path)) as saver:
         yield saver

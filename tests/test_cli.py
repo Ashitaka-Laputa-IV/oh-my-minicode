@@ -2,11 +2,12 @@ import io
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
 
-from oh_my_minicode import cli
+from oh_my_minicode import acp_server, cli
 from oh_my_minicode.agent import (
     ApprovalAborted,
     InvalidApprovalRequestError,
@@ -318,6 +319,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
     for expected in (
         "--task",
         "-i",
+        "--acp",
         "--path",
         "--session",
         "--trace",
@@ -801,6 +803,138 @@ def test_help_mentions_mcp_config(monkeypatch: pytest.MonkeyPatch, capsys):
 
     assert exc.value.code == 0
     assert ".omn/mcp.json" in capsys.readouterr().out
+
+
+def test_acp_is_mutually_exclusive_with_task_and_interactive(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--acp", "--task", "hello"])
+    assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--acp", "-i"])
+    assert exc.value.code == 2
+
+
+def test_acp_rejects_yes_and_trace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--acp", "--path", str(tmp_path), "--yes"])
+    assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--acp", "--path", str(tmp_path), "--trace"])
+    assert exc.value.code == 2
+
+
+def test_acp_requires_api_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "OPENCODE_GO_API_KEY" in captured.err
+
+
+def test_acp_rejects_relative_path(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--acp", "--path", "."])
+    assert exc.value.code == 2
+
+
+def test_acp_dispatches_to_serve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    calls: list[tuple[Path, str, list[Any]]] = []
+
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+        calls.append((path, api_key, extra_tools))
+        return 0
+
+    monkeypatch.setattr(acp_server, "serve", fake_serve)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert calls == [(tmp_path.resolve(), "dummy", [])]
+    assert captured.out == ""
+    assert "非交互环境" not in captured.err
+
+
+def test_acp_passes_mcp_tools_to_serve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    tool = object()
+    monkeypatch.setattr(cli, "load_mcp_tools", lambda _path: [tool])
+    calls: list[list[Any]] = []
+
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+        calls.append(extra_tools)
+        return 0
+
+    monkeypatch.setattr(acp_server, "serve", fake_serve)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    assert code == 0
+    assert calls == [[tool]]
+
+
+def test_acp_reports_mcp_setup_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    def broken(path: Path):
+        raise RuntimeError("MCP 配置坏了")
+
+    monkeypatch.setattr(cli, "load_mcp_tools", broken)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "MCP 配置坏了" in captured.err
+
+
+def test_acp_error_maps_to_exit_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+
+    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(acp_server, "serve", fake_serve)
+
+    code = cli.main(["--acp", "--path", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert "boom" in captured.err
 
 
 
