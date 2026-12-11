@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "deepagents>=0.7.44,<0.8",
+    "deepagents-acp==0.1.0",
     "langchain-openai>=1.8.7",
     "langchain[mcp]>=1.5.2,<2",
     "langgraph-checkpoint-sqlite>=3.1.3",

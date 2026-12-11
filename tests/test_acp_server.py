@@ -1,0 +1,357 @@
+import asyncio
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from acp.exceptions import RequestError
+from acp.schema import TextContentBlock
+from acp_fakes import RecordingClient
+from agent_fakes import FakeModel, _final, _tool_call
+from deepagents_acp.server import AgentSessionContext
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from oh_my_minicode import acp_server
+from oh_my_minicode.acp_server import OmnAcpServer, build_acp_server, serve
+
+
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return str(content)
+
+
+def _server(
+    tmp_path: Path,
+    saver: Any,
+    model: Any,
+    *,
+    extra_tools: Any = (),
+) -> OmnAcpServer:
+    return build_acp_server(
+        tmp_path,
+        "key",
+        saver,
+        model_factory=lambda: model,
+        extra_tools=extra_tools,
+    )
+
+
+def test_initialize_disables_image_and_advertises_load(tmp_path: Path):
+    server = build_acp_server(tmp_path, "key", object())
+
+    response = asyncio.run(server.initialize(1))
+
+    capabilities = response.agent_capabilities
+    assert capabilities is not None
+    assert capabilities.load_session is True
+    assert capabilities.prompt_capabilities is not None
+    assert capabilities.prompt_capabilities.image is False
+    assert capabilities.prompt_capabilities.embedded_context is True
+
+
+def test_new_session_rejects_relative_cwd(tmp_path: Path):
+    server = build_acp_server(tmp_path, "key", object())
+
+    with pytest.raises(RequestError):
+        asyncio.run(server.new_session(cwd="."))
+
+
+def test_new_session_rejects_other_workspace(tmp_path: Path):
+    (tmp_path / "other").mkdir()
+    server = build_acp_server(tmp_path, "key", object())
+
+    with pytest.raises(RequestError):
+        asyncio.run(server.new_session(cwd=str(tmp_path / "other")))
+
+
+def test_new_session_rejects_additional_directories(tmp_path: Path):
+    server = build_acp_server(tmp_path, "key", object())
+
+    with pytest.raises(RequestError):
+        asyncio.run(
+            server.new_session(
+                cwd=str(tmp_path),
+                additional_directories=[str(tmp_path / "extra")],
+            )
+        )
+
+
+def test_new_session_rejects_mcp_servers(tmp_path: Path):
+    server = build_acp_server(tmp_path, "key", object())
+
+    with pytest.raises(RequestError):
+        asyncio.run(server.new_session(cwd=str(tmp_path), mcp_servers=[object()]))
+
+
+def test_load_session_rejects_other_workspace(tmp_path: Path):
+    (tmp_path / "other").mkdir()
+    server = build_acp_server(tmp_path, "key", object())
+
+    with pytest.raises(RequestError):
+        asyncio.run(
+            server.load_session(cwd=str(tmp_path / "other"), session_id="missing")
+        )
+
+
+def test_prompt_streams_final_text(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            server = _server(tmp_path, saver, FakeModel(responses=[_final("acp-done")]))
+            client = RecordingClient()
+            server.on_connect(client)
+            session = await server.new_session(cwd=str(tmp_path))
+
+            response = await server.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="hi")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert "acp-done" in "".join(client.text_updates())
+
+    asyncio.run(scenario())
+
+
+def test_execute_permission_allows_command(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            agent = _server(
+                tmp_path,
+                saver,
+                FakeModel(
+                    responses=[
+                        _tool_call(
+                            "execute",
+                            {"command": "python -c \"open('ran.txt','w').write('hi')\""},
+                            "c1",
+                        ),
+                        _final("done"),
+                    ]
+                ),
+            )
+            client = RecordingClient()
+            client.queue_permission("approve")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="run")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert "approve" in client.permission_requests[0][1]
+            assert "reject" in client.permission_requests[0][1]
+            assert (tmp_path / "ran.txt").read_text(encoding="utf-8") == "hi"
+
+    asyncio.run(scenario())
+
+
+def test_write_permission_reject_has_no_side_effect(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            agent = _server(
+                tmp_path,
+                saver,
+                FakeModel(
+                    responses=[
+                        _tool_call(
+                            "write_file",
+                            {"file_path": "/marker.txt", "content": "x"},
+                            "c1",
+                        ),
+                        _final("done"),
+                    ]
+                ),
+            )
+            client = RecordingClient()
+            client.queue_permission("reject")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="write")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert not (tmp_path / "marker.txt").exists()
+            assert client.permission_requests
+
+    asyncio.run(scenario())
+
+
+def test_batch_permission_mixed_decisions(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            message = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "execute",
+                        "args": {
+                            "command": (
+                                "python -c \"open('batch-ran.txt','w').write('ok')\""
+                            )
+                        },
+                        "id": "c1",
+                        "type": "tool_call",
+                    },
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/batch.txt", "content": "x"},
+                        "id": "c2",
+                        "type": "tool_call",
+                    },
+                ],
+            )
+            agent = _server(
+                tmp_path,
+                saver,
+                FakeModel(responses=[message, _final("done")]),
+            )
+            client = RecordingClient()
+            client.queue_permission("approve")
+            client.queue_permission("reject")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="batch")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert len(client.permission_requests) == 2
+            assert (tmp_path / "batch-ran.txt").read_text(encoding="utf-8") == "ok"
+            assert not (tmp_path / "batch.txt").exists()
+
+    asyncio.run(scenario())
+
+
+def test_load_restores_model_context(tmp_path: Path):
+    async def first() -> str:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            agent = _server(tmp_path, saver, FakeModel(responses=[_final("one")]))
+            client = RecordingClient()
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+            await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="first")],
+            )
+            return session.session_id
+
+    session_id = asyncio.run(first())
+
+    async def second() -> FakeModel:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            model = FakeModel(responses=[_final("two")])
+            agent = _server(tmp_path, saver, model)
+            client = RecordingClient()
+            agent.on_connect(client)
+            loaded = await agent.load_session(cwd=str(tmp_path), session_id=session_id)
+            assert loaded is not None
+            await agent.prompt(
+                session_id=session_id,
+                prompt=[TextContentBlock(type="text", text="second")],
+            )
+            return model
+
+    model = asyncio.run(second())
+    assert any("first" in _message_text(message) for message in model.seen_messages[0])
+
+
+def test_serve_runs_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    calls: list[Any] = []
+
+    async def fake_run_agent(server: Any) -> None:
+        calls.append(server)
+
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    code = asyncio.run(serve(tmp_path, "key"))
+
+    assert code == 0
+    assert len(calls) == 1
+    assert isinstance(calls[0], OmnAcpServer)
+    assert capsys.readouterr().out == ""
+
+
+def test_serve_forwards_extra_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seen: list[Any] = []
+
+    def fake_build_acp_server(*_args: Any, **kwargs: Any) -> object:
+        seen.append(kwargs.get("extra_tools"))
+        return object()
+
+    async def fake_run_agent(_server: Any) -> None:
+        return None
+
+    monkeypatch.setattr(acp_server, "build_acp_server", fake_build_acp_server)
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    asyncio.run(serve(tmp_path, "key", ["mcp-tool"]))
+
+    assert seen == [["mcp-tool"]]
+
+
+def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seen: list[Any] = []
+
+    def fake_build_agent(*_args: Any, **kwargs: Any) -> object:
+        seen.append(kwargs.get("extra_tools"))
+        return object()
+
+    monkeypatch.setattr(acp_server, "build_agent", fake_build_agent)
+    server = build_acp_server(
+        tmp_path,
+        "key",
+        object(),
+        model_factory=lambda: object(),
+        extra_tools=["mcp-tool"],
+    )
+
+    server._agent_factory(AgentSessionContext(cwd=str(tmp_path), mode="default"))
+
+    assert seen == [["mcp-tool"]]
+
+
+def test_serve_rejects_linked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / ".omn").mkdir()
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "acp.sqlite")
+
+    with pytest.raises(RuntimeError, match="linked ACP path"):
+        asyncio.run(serve(tmp_path, "key"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
+def test_serve_restricts_artifact_permissions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fake_run_agent(_server: Any) -> None:
+        return None
+
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    asyncio.run(serve(tmp_path, "key"))
+
+    assert stat.S_IMODE((tmp_path / ".omn").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / ".omn" / "acp.sqlite").stat().st_mode) == 0o600
