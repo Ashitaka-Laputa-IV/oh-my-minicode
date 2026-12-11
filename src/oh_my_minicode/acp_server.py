@@ -28,6 +28,7 @@ def _validate_workspace(
     additional_directories: object,
     workspace: Path,
 ) -> None:
+    """校验 cwd 属于工作区，并拒绝附加目录。"""
     if not cwd.is_absolute():
         raise RequestError.invalid_params(
             {"cwd": "must be an absolute path matching the workspace"}
@@ -53,18 +54,22 @@ class AcpSessionStore:
         self.workspace = self.workspace.resolve()
 
     def _clean(self, session: AcpSessionContext) -> AcpSessionContext:
+        """校验会话并剥离不落盘的 MCP 描述符。"""
         _validate_workspace(session.cwd, session.additional_directories, self.workspace)
         if not session.mcp_servers:
             return session
         return replace(session, mcp_servers=[], additional_directories=())
 
     def save(self, session: AcpSessionContext) -> None:
+        """校验后写入会话。"""
         self.inner.save(self._clean(session))
 
     def get(self, session_id: str) -> AcpSessionContext | None:
+        """读取会话；不存在时返回 None。"""
         return self.inner.get(session_id)
 
     def list_sessions(self) -> list[AcpSessionContext]:
+        """列出全部会话。"""
         return self.inner.list_sessions()
 
     def fork(
@@ -74,6 +79,7 @@ class AcpSessionStore:
         new_session_id: str,
         cwd: Path,
     ) -> AcpSessionContext | None:
+        """校验目标 cwd 后复制会话并清理 MCP 描述符。"""
         original = self.inner.get(session_id)
         _validate_workspace(
             cwd,
@@ -94,6 +100,7 @@ class AcpSessionStore:
         return cleaned
 
     def delete(self, session_id: str) -> None:
+        """删除会话文件。"""
         self.inner.delete(session_id)
 
 
@@ -111,6 +118,7 @@ class _DrainOnInterruptGraph:
         return getattr(self._graph, name)
 
     async def astream(self, *args: Any, **kwargs: Any):
+        """先消费 interrupt 后的剩余流，再把 interrupt 交给适配器。"""
         stream = self._graph.astream(*args, **kwargs)
         async for chunk in stream:
             if _is_interrupt_chunk(chunk):
@@ -122,6 +130,7 @@ class _DrainOnInterruptGraph:
 
 
 def _is_interrupt_chunk(chunk: Any) -> bool:
+    """判断 chunk 是否为 updates 流中的 interrupt 事件。"""
     return (
         isinstance(chunk, tuple)
         and len(chunk) == 3
@@ -153,6 +162,7 @@ class OmnAcpAgent(LangChainAcpAgent):
         client_info: Any = None,
         **kwargs: Any,
     ) -> Any:
+        """移除适配器广告的未支持能力。"""
         response = await super().initialize(
             protocol_version,
             client_capabilities=client_capabilities,
@@ -176,6 +186,7 @@ class OmnAcpAgent(LangChainAcpAgent):
         return response
 
     async def delete_session(self, session_id: str, **kwargs: Any) -> Any:
+        """删除会话后清理对应 checkpoint。"""
         response = await super().delete_session(session_id, **kwargs)
         await self._saver.adelete_thread(session_id)
         return response
@@ -188,6 +199,7 @@ class OmnAcpAgent(LangChainAcpAgent):
         additional_directories: list[str] | None = None,
         **kwargs: Any,
     ) -> Any:
+        """在适配器写入前校验 fork 的目标工作区。"""
         _validate_workspace(Path(cwd), additional_directories, self._workspace)
         return await super().fork_session(
             session_id,
@@ -206,7 +218,7 @@ def build_acp_agent(
     model_factory: Callable[[str], Any] | None = None,
     extra_tools: Sequence[Any] = (),
 ) -> OmnAcpAgent:
-    """构造 ACP agent；saver 和 store 由调用方管理生命周期。"""
+    """构造 ACP agent；saver、store 由调用方管理，extra_tools 直接传给 build_agent。"""
     workspace = workspace.resolve()
 
     def make_model(session_id: str) -> Any:
@@ -247,6 +259,7 @@ def build_acp_agent(
 
 
 def _ensure_not_linked(path: Path) -> None:
+    """拒绝指向其他位置的符号链接或 junction。"""
     if path.is_symlink() or path.is_junction():
         raise RuntimeError(f"refusing to use a linked ACP path: {path}")
 
@@ -256,7 +269,7 @@ async def serve(
     api_key: str,
     extra_tools: Sequence[Any] = (),
 ) -> int:
-    """在 stdio 上运行 ACP server；正常 EOF 返回 0。"""
+    """在 stdio 上运行 ACP server；extra_tools 为工作区 MCP 工具，正常 EOF 返回 0。"""
     workspace = workspace.resolve()
     omn_dir = ensure_omn_dir(workspace)
     sessions = omn_dir / "acp-sessions"
