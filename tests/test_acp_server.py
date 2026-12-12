@@ -73,23 +73,39 @@ def test_new_session_rejects_other_workspace(tmp_path: Path):
         asyncio.run(server.new_session(cwd=str(tmp_path / "other")))
 
 
-def test_new_session_rejects_additional_directories(tmp_path: Path):
-    server = build_acp_server(tmp_path, "key", object())
+def test_build_acp_server_sets_model_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seen: list[tuple[str, str]] = []
 
-    with pytest.raises(RequestError):
-        asyncio.run(
-            server.new_session(
+    def fake_build_model(api_key: str, session: str) -> FakeModel:
+        seen.append((api_key, session))
+        return FakeModel(responses=[_final()])
+
+    monkeypatch.setattr(acp_server, "build_model", fake_build_model)
+
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            server = build_acp_server(tmp_path, "key", saver)
+            await server.new_session(cwd=str(tmp_path))
+
+    asyncio.run(scenario())
+
+    assert seen == [("key", f"acp:{tmp_path.resolve()}")]
+
+
+def test_new_session_ignores_acp_extras(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            agent = _server(tmp_path, saver, FakeModel(responses=[_final()]))
+            session = await agent.new_session(
                 cwd=str(tmp_path),
                 additional_directories=[str(tmp_path / "extra")],
+                mcp_servers=[object()],
             )
-        )
+            assert session.session_id
 
-
-def test_new_session_rejects_mcp_servers(tmp_path: Path):
-    server = build_acp_server(tmp_path, "key", object())
-
-    with pytest.raises(RequestError):
-        asyncio.run(server.new_session(cwd=str(tmp_path), mcp_servers=[object()]))
+    asyncio.run(scenario())
 
 
 def test_load_session_rejects_other_workspace(tmp_path: Path):
