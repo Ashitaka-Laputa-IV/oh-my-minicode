@@ -195,6 +195,10 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 这不是沙箱：允许列表里的 `python`、`uv`、`node`、`git`、`make` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串检查。命令里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`git push` 只允许显式非 main 分支，裸 push、强推和丢弃修改另有检查。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
 
+## 展示页
+
+静态展示页源码在 [`docs/index.html`](docs/index.html)，由 `.github/workflows/pages.yml` 发布到 GitHub Pages。首次使用需在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**；之后 push 到 `main` 自动更新。
+
 ## 开发
 
 ```bash

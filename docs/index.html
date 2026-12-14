@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>omn — 一个用 deepagents 构建的最小 code-agent</title>
+<meta name="description" content="oh-my-minicode 的命令行 code-agent：单轮任务、交互式 REPL、ACP 编辑器接入，带工具审批、命令策略和可追溯记录。">
+<meta name="theme-color" content="#08090c">
+<meta property="og:title" content="omn — 一个用 deepagents 构建的最小 code-agent">
+<meta property="og:description" content="给一个任务，它自己读代码、跑命令、改文件；危险操作执行前先问你。">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308090c'/%3E%3Cpath d='M20 22l12 10-12 10' stroke='%238bf0a8' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M36 42h12' stroke='%238bf0a8' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #08090c;
+    --panel: #0d1016;
+    --line: #1d222c;
+    --line-2: #2b3240;
+    --text: #e9ecf3;
+    --muted: #98a1b3;
+    --dim: #6b7484;
+    --green: #8bf0a8;
+    --green-dim: #3fae6a;
+    --blue: #82b8ff;
+    --amber: #ffd479;
+    --red: #ff9a9a;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, "Liberation Mono", monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --max: 1120px;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 var(--sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  a { color: inherit; }
+  ::selection { background: rgba(139, 240, 168, .25); }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 4px; }
+  img, svg { display: block; }
+
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(760px 460px at 16% -6%, rgba(139, 240, 168, .11), transparent 64%),
+      radial-gradient(700px 440px at 94% 2%, rgba(130, 184, 255, .09), transparent 62%),
+      linear-gradient(rgba(255, 255, 255, .026) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, .026) 1px, transparent 1px);
+    background-size: auto, auto, 52px 52px, 52px 52px;
+    mask-image: linear-gradient(#000 0%, #000 42%, transparent 78%);
+    -webkit-mask-image: linear-gradient(#000 0%, #000 42%, transparent 78%);
+  }
+
+  .site-head, main, .site-foot { position: relative; z-index: 1; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+  .skip {
+    position: absolute;
+    left: 12px;
+    top: -80px;
+    z-index: 20;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--green);
+    color: #06130b;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .skip:focus { top: 12px; }
+
+  .site-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(8, 9, 12, .78);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(255, 255, 255, .055);
+  }
+  .head-in {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    height: 64px;
+  }
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font: 600 18px/1 var(--mono);
+    letter-spacing: -.02em;
+    text-decoration: none;
+  }
+  .logo .mark {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    color: var(--green);
+    font-size: 13px;
+    background: rgba(139, 240, 168, .06);
+  }
+  .nav { display: flex; align-items: center; gap: 26px; }
+  .nav a {
+    font-size: 14px;
+    color: var(--muted);
+    text-decoration: none;
+    transition: color .15s;
+  }
+  .nav a:hover { color: var(--text); }
+  .nav .gh {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    color: var(--text);
+    background: rgba(255, 255, 255, .025);
+  }
+  .nav .gh:hover { border-color: #3a4658; background: rgba(255, 255, 255, .05); }
+
+  .hero { padding-top: 84px; }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1.02fr .98fr;
+    gap: 56px;
+    align-items: center;
+  }
+  .hero-grid > * { min-width: 0; }
+  .eyebrow {
+    margin: 0;
+    font: 12px/1.4 var(--mono);
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--green-dim);
+  }
+  h1 {
+    margin: 16px 0 0;
+    font: 700 clamp(4.4rem, 11vw, 7.2rem)/.92 var(--mono);
+    letter-spacing: -.06em;
+  }
+  h1 .caret { color: var(--green); animation: blink 1.15s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .lede {
+    margin: 24px 0 0;
+    max-width: 30em;
+    font-size: clamp(1.12rem, 2vw, 1.32rem);
+    line-height: 1.6;
+    letter-spacing: -.01em;
+    color: #d3d9e6;
+  }
+  .sub {
+    margin: 14px 0 0;
+    max-width: 34em;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background .15s, border-color .15s, transform .15s;
+  }
+  .btn-primary {
+    background: var(--green);
+    color: #06130b;
+    box-shadow: 0 0 36px rgba(139, 240, 168, .16);
+  }
+  .btn-primary:hover { background: #a6f8bd; transform: translateY(-1px); }
+  .btn-ghost {
+    background: rgba(255, 255, 255, .025);
+    border-color: var(--line-2);
+    color: var(--text);
+  }
+  .btn-ghost:hover { border-color: #3a4658; background: rgba(255, 255, 255, .05); }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 22px 0 0;
+    font: 12.5px/1.5 var(--mono);
+    color: var(--dim);
+  }
+  .meta .sep { color: #343b4a; }
+
+  .terminal {
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #0d1016, #0a0c10);
+    box-shadow: 0 34px 90px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .03);
+  }
+  .term-bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, .016);
+  }
+  .dot { width: 11px; height: 11px; border-radius: 50%; }
+  .dot:nth-child(1) { background: #ff5f57; }
+  .dot:nth-child(2) { background: #febc2e; }
+  .dot:nth-child(3) { background: #28c840; }
+  .term-title {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font: 12px var(--mono);
+    color: var(--dim);
+  }
+  .term-body {
+    margin: 0;
+    padding: 17px 18px 18px;
+    overflow-x: auto;
+    white-space: pre;
+    font: 12.75px/1.85 var(--mono);
+    color: #c7cfdd;
+  }
+  .term-body .p { color: var(--green); }
+  .term-body .b { color: var(--blue); }
+  .term-body .g { color: var(--green); }
+  .term-body .y { color: var(--amber); }
+  .term-body .r { color: var(--red); }
+  .term-body .m { color: var(--dim); }
+  .term-note {
+    margin: 10px 2px 0;
+    text-align: right;
+    font: 11.5px var(--mono);
+    color: #525a69;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    margin-top: 56px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, .014);
+  }
+  .stat { padding: 20px 22px; border-left: 1px solid var(--line); }
+  .stat:first-child { border-left: 0; }
+  .stat b {
+    display: block;
+    font: 600 1.5rem/1.2 var(--mono);
+    letter-spacing: -.03em;
+    color: var(--text);
+  }
+  .stat span { display: block; margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+
+  .section { padding-top: 104px; }
+  .section-head { max-width: 680px; }
+  .kicker {
+    margin: 0 0 14px;
+    font: 12px/1.4 var(--mono);
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    color: var(--green-dim);
+  }
+  h2 {
+    margin: 0;
+    font-size: clamp(1.8rem, 3.4vw, 2.45rem);
+    line-height: 1.18;
+    letter-spacing: -.03em;
+  }
+  .section-head p { margin: 14px 0 0; color: var(--muted); font-size: 15.5px; }
+  .section-head a { color: #c7d3e6; text-underline-offset: 3px; }
+
+  .features {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-top: 36px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .028), rgba(255, 255, 255, .008));
+    transition: border-color .18s, background .18s;
+  }
+  .card:hover {
+    border-color: #334052;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .046), rgba(255, 255, 255, .01));
+  }
+  .card .num { font: 11px/1 var(--mono); letter-spacing: .12em; color: var(--dim); }
+  .card h3 { margin: 26px 0 8px; font-size: 15.5px; letter-spacing: -.01em; }
+  .card p { margin: 0; font-size: 13.5px; line-height: 1.68; color: var(--muted); }
+  .card code, .steps code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, .06);
+    color: #dbe2f0;
+    font: .92em var(--mono);
+    white-space: nowrap;
+  }
+
+  .start-grid {
+    display: grid;
+    grid-template-columns: .9fr 1.1fr;
+    gap: 48px;
+    align-items: start;
+    margin-top: 36px;
+  }
+  .steps { margin: 0; padding: 0; list-style: none; }
+  .step { display: flex; gap: 16px; padding: 18px 0; border-top: 1px solid var(--line); }
+  .step:first-child { border-top: 0; padding-top: 0; }
+  .step .n {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    font: 600 11.5px var(--mono);
+    color: var(--green);
+    background: rgba(139, 240, 168, .05);
+  }
+  .step h3 { margin: 2px 0 6px; font-size: 15px; }
+  .step p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .step a { color: #c7d3e6; text-underline-offset: 3px; }
+
+  .block {
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .block-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, .016);
+    font: 11.5px/1.4 var(--mono);
+    letter-spacing: .08em;
+    color: var(--dim);
+  }
+  .block-bar .lang { color: #4d5666; }
+  .block pre {
+    margin: 0;
+    padding: 18px;
+    overflow-x: auto;
+    font: 12.75px/1.85 var(--mono);
+    color: #c9d1de;
+    white-space: pre;
+  }
+  .code-comment { color: #5d6879; }
+  .code-prompt { color: var(--green); }
+  .code-key { color: var(--blue); }
+  .code-str { color: #c3e88d; }
+  .start-note {
+    margin: 14px 0 0;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+  .start-note code { font: 12px var(--mono); color: var(--muted); }
+
+  .usage-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-top: 36px;
+  }
+  .usage {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .007));
+  }
+  .usage-head { padding: 20px 20px 16px; }
+  .usage-tag {
+    font: 10.5px/1 var(--mono);
+    letter-spacing: .16em;
+    color: var(--green-dim);
+    text-transform: uppercase;
+  }
+  .usage h3 { margin: 12px 0 6px; font-size: 16px; }
+  .usage-head p { margin: 0; font-size: 13.5px; line-height: 1.65; color: var(--muted); }
+  .usage pre {
+    margin: auto 14px 14px;
+    padding: 14px 15px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    overflow-x: auto;
+    background: #0a0c10;
+    font: 12.25px/1.85 var(--mono);
+    color: #c9d1de;
+    white-space: pre;
+  }
+  .usage .foot { margin: 0 20px 18px; font-size: 12.5px; color: var(--dim); }
+  .usage .foot a { color: var(--muted); text-underline-offset: 3px; }
+
+  .safety-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-top: 36px;
+  }
+  .panel {
+    padding: 22px 22px 20px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .007));
+  }
+  .panel h3 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 16px;
+    font-size: 14px;
+    letter-spacing: .02em;
+  }
+  .panel h3 .badge-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px rgba(139, 240, 168, .7); }
+  .panel.warn h3 .badge-dot { background: var(--amber); box-shadow: 0 0 12px rgba(255, 212, 121, .6); }
+  .panel ul { margin: 0; padding: 0; list-style: none; }
+  .panel li {
+    position: relative;
+    padding: 9px 0 9px 24px;
+    border-top: 1px solid rgba(255, 255, 255, .05);
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: #b6bfcf;
+  }
+  .panel li:first-child { border-top: 0; }
+  .panel li::before {
+    content: "✓";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    color: var(--green);
+    font: 12px var(--mono);
+  }
+  .panel.warn li::before { content: "!"; color: var(--amber); }
+  .panel li code { font: .92em var(--mono); color: #dbe2f0; }
+  .safety-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .safety-foot a { color: var(--muted); text-underline-offset: 3px; }
+
+  .site-foot {
+    margin-top: 112px;
+    border-top: 1px solid var(--line);
+    padding: 30px 0 52px;
+  }
+  .foot-in {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .foot-brand { display: flex; align-items: center; gap: 12px; }
+  .foot-brand .logo { font-size: 15px; }
+  .foot-brand .logo .mark { width: 26px; height: 26px; font-size: 11px; border-radius: 7px; }
+  .foot-brand p { margin: 0; font-size: 12.5px; color: var(--dim); }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 20px; font-size: 13px; }
+  .foot-links a { color: var(--muted); text-decoration: none; }
+  .foot-links a:hover { color: var(--text); }
+
+  @media (max-width: 1080px) {
+    .features { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 1100px) {
+    .usage-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 980px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 40px; }
+    .hero { padding-top: 64px; }
+    .start-grid { grid-template-columns: 1fr; gap: 28px; }
+    .safety-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .nav .link { display: none; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .stat:nth-child(3) { border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .section { padding-top: 80px; }
+  }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 18px; }
+    .features { grid-template-columns: 1fr; }
+    .hero-grid { gap: 32px; }
+    .term-body { font-size: 11.5px; padding: 14px; }
+    .start-grid { gap: 24px; }
+    .site-foot { margin-top: 84px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    h1 .caret { animation: none; }
+    *, *::before, *::after { transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#start">跳到快速上手</a>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="site-head">
+  <div class="wrap head-in">
+    <a class="logo" href="#top" aria-label="omn，回到顶部"><span class="mark" aria-hidden="true">&gt;_</span>omn</a>
+    <nav class="nav" aria-label="页面导航">
+      <a class="link" href="#features">特性</a>
+      <a class="link" href="#start">上手</a>
+      <a class="link" href="#usage">用法</a>
+      <a class="link" href="#safety">安全</a>
+      <a class="gh" href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-grid">
+      <div>
+        <p class="eyebrow">oh-my-minicode</p>
+        <h1 id="hero-title"><span hidden>oh-my-minicode </span>omn<span class="caret" aria-hidden="true">_</span></h1>
+        <p class="lede">用 deepagents 构建的最小 code-agent。给一个任务，它自己读代码、跑命令、改文件。</p>
+        <p class="sub">单轮任务、交互式 REPL，或者接进编辑器。危险操作执行前，它会停下来问你。</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="#start">三分钟上手 <span aria-hidden="true">→</span></a>
+          <a class="btn btn-ghost" href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode">浏览源码</a>
+        </div>
+        <p class="meta"><span>MIT License</span><span class="sep">/</span><span>Python ≥ 3.12</span><span class="sep">/</span><span>无守护进程</span></p>
+      </div>
+
+      <figure style="margin:0">
+        <div class="terminal" aria-label="omn 终端运行示意">
+          <div class="term-bar" aria-hidden="true">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="term-title">omn — 终端</span>
+          </div>
+<pre class="term-body"><span class="p">$</span> omn --path C:\app --task "修类型错误"
+
+<span class="b">read_file</span>   src/app.py
+<span class="m">  ↳ 定位到两处过期的类型标注</span>
+<span class="b">execute</span>     uv run pytest -q
+<span class="r">  ↳ 2 failed</span>
+
+<span class="y">write_file 等待审批</span>  src/app.py
+  <span class="y">批准执行？[y/N]</span> y
+<span class="b">edit_file</span>   src/app.py
+<span class="b">execute</span>     uv run pytest -q
+<span class="g">  ↳ 2 passed</span>
+
+已修好两处类型标注，测试通过。</pre>
+        </div>
+        <figcaption class="term-note">示意输出 · 实际排版由 rich 渲染</figcaption>
+      </figure>
+    </div>
+
+    <div class="stats" role="list" aria-label="项目概览">
+      <div class="stat" role="listitem"><b>3</b><span>种运行方式</span></div>
+      <div class="stat" role="listitem"><b>4</b><span>类内置工具需审批</span></div>
+      <div class="stat" role="listitem"><b>90%</b><span>测试覆盖率下限</span></div>
+      <div class="stat" role="listitem"><b>MIT</b><span>开源许可</span></div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="features" aria-labelledby="features-title">
+    <div class="section-head">
+      <p class="kicker">Features</p>
+      <h2 id="features-title">小而完整的一套护栏</h2>
+      <p>不做万能平台，只把一次 code-agent 运行需要的东西做齐：上下文、工具、审批、记录。</p>
+    </div>
+    <div class="features">
+      <article class="card">
+        <span class="num">01</span>
+        <h3>单轮或 REPL</h3>
+        <p><code>--task</code> 跑完就退出；<code>-i</code> 进 REPL，同一个 <code>--session</code> 保留上下文。</p>
+      </article>
+      <article class="card">
+        <span class="num">02</span>
+        <h3>工具审批</h3>
+        <p><code>execute</code>、<code>write_file</code>、<code>edit_file</code>、<code>delete</code> 执行前逐项暂停，输入 <code>y</code> 才放行。</p>
+      </article>
+      <article class="card">
+        <span class="num">03</span>
+        <h3>命令策略与文件权限</h3>
+        <p>固定 allowlist，拒绝命令替换、重定向和后台执行；<code>.env</code> 与 <code>.git</code> 的敏感读写被拦下。</p>
+      </article>
+      <article class="card">
+        <span class="num">04</span>
+        <h3>ACP 编辑器</h3>
+        <p>一个基于 stdio 的 ACP server，Zed、JetBrains、Neovim 里直接连。</p>
+      </article>
+      <article class="card">
+        <span class="num">05</span>
+        <h3>Skills</h3>
+        <p><code>skills/&lt;name&gt;/SKILL.md</code> 渐进加载：先看 name 和 description，相关时再读全文。</p>
+      </article>
+      <article class="card">
+        <span class="num">06</span>
+        <h3>HTTP MCP</h3>
+        <p><code>.omn/mcp.json</code> 接入 HTTP MCP 工具，工具名自动加前缀，调用同样走审批。</p>
+      </article>
+      <article class="card">
+        <span class="num">07</span>
+        <h3>可追溯记录</h3>
+        <p><code>--trace</code> 用 Tracekit 签名每次工具调用，结束后导出 <code>.tkb</code> 并校验。</p>
+      </article>
+      <article class="card">
+        <span class="num">08</span>
+        <h3>上下文压缩</h3>
+        <p>接近上限自动摘要；也能主动调用 compact 工具，不必等到阈值。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section wrap" id="start" aria-labelledby="start-title">
+    <div class="section-head">
+      <p class="kicker">Quick start</p>
+      <h2 id="start-title">三分钟跑起来</h2>
+      <p>需要 <a href="https://docs.astral.sh/uv/">uv</a>。装好、给个绝对路径、写清任务，剩下的交给它。</p>
+    </div>
+    <div class="start-grid">
+      <ol class="steps">
+        <li class="step">
+          <span class="n" aria-hidden="true">1</span>
+          <div>
+            <h3>安装依赖</h3>
+            <p>在仓库根目录执行 <code>uv sync</code>，会装好 Python 3.12+ 环境和 <code>omn</code> 命令。</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="n" aria-hidden="true">2</span>
+          <div>
+            <h3>配置 API key</h3>
+            <p>使用 OpenCode Go 的 key，只放在环境变量里，不要写进仓库或脚本。</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="n" aria-hidden="true">3</span>
+          <div>
+            <h3>交给它一个任务</h3>
+            <p><code>--path</code> 必须是绝对路径；任务、<code>-i</code>、<code>--acp</code> 三选一。中途审批会逐项暂停。</p>
+          </div>
+        </li>
+      </ol>
+
+      <div>
+        <div class="block">
+          <div class="block-bar"><span>PowerShell</span><span class="lang">3 steps</span></div>
+<pre><span class="code-comment"># 1. 安装</span>
+uv sync
+
+<span class="code-comment"># 2. 设置 key（只对当前终端有效）</span>
+<span class="code-key">$env:OPENCODE_GO_API_KEY</span> = <span class="code-str">"..."</span>
+
+<span class="code-comment"># 3. 跑一个任务</span>
+<span class="code-prompt">$</span> omn --path <span class="code-str">"C:\Users\you\repos\other-repo"</span> --task <span class="code-str">"修一下类型错误"</span></pre>
+        </div>
+        <p class="start-note"><code>--yes</code> 自动批准本次运行的所有受控工具；<code>--trace</code> 额外记录签名轨迹。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="usage" aria-labelledby="usage-title">
+    <div class="section-head">
+      <p class="kicker">Ways to run</p>
+      <h2 id="usage-title">终端、REPL、编辑器，随你</h2>
+      <p>三种入口复用同一套工具、策略和审批。完整参数见 <a href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode#readme">README</a>。</p>
+    </div>
+    <div class="usage-grid">
+      <article class="usage">
+        <div class="usage-head">
+          <span class="usage-tag">One-shot</span>
+          <h3>单轮任务</h3>
+          <p>一条命令跑一轮，适合脚本、CI 之外的日常小活。</p>
+        </div>
+<pre><span class="code-prompt">$</span> omn --path <span class="code-str">"C:\app"</span> --task <span class="code-str">"修类型错误"</span></pre>
+        <p class="foot">跑完输出过程、审批和最终回答。</p>
+      </article>
+
+      <article class="usage">
+        <div class="usage-head">
+          <span class="usage-tag">REPL</span>
+          <h3>交互式 REPL</h3>
+          <p>每行一个任务；同一个 session 保留上下文。</p>
+        </div>
+<pre><span class="code-prompt">$</span> omn --path <span class="code-str">"C:\repos\app"</span> -i
+
+omn&gt; /help
+omn&gt; /reset
+omn&gt; /exit</pre>
+        <p class="foot"><code>--yes</code> 自动批准，Ctrl-C 中断当前轮。</p>
+      </article>
+
+      <article class="usage">
+        <div class="usage-head">
+          <span class="usage-tag">ACP</span>
+          <h3>接进编辑器</h3>
+          <p>stdio ACP server，编辑器传入的 cwd 必须等于 <code>--path</code>。</p>
+        </div>
+<pre><span class="code-prompt">$</span> omn --acp --path <span class="code-str">"C:\repos\app"</span></pre>
+        <p class="foot">stdout 只输出协议，诊断走 stderr。Zed 配置见 <a href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode#acp-编辑器">README</a>。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section wrap" id="safety" aria-labelledby="safety-title">
+    <div class="section-head">
+      <p class="kicker">Boundaries</p>
+      <h2 id="safety-title">护栏是真的，沙箱不是</h2>
+      <p>策略和审批能挡住常见误操作，但它不提供进程级隔离。知道边界再授权。</p>
+    </div>
+    <div class="safety-grid">
+      <div class="panel">
+        <h3><span class="badge-dot" aria-hidden="true"></span>会拦下</h3>
+        <ul>
+          <li>不在 allowlist 里的命令，包括 <code>rm</code>、<code>sudo</code> 和 shell 嵌套</li>
+          <li>命令替换、重定向、变量展开、后台执行和换行</li>
+          <li><code>.env</code>、<code>.env.*</code>、<code>.git</code> 的敏感读取；根目录同名路径的写入</li>
+          <li>裸 <code>git push</code>、强推和丢弃修改</li>
+          <li>API key 等密钥变量不会传进 <code>execute</code> 子进程</li>
+        </ul>
+      </div>
+      <div class="panel warn">
+        <h3><span class="badge-dot" aria-hidden="true"></span>不保证</h3>
+        <ul>
+          <li>不是沙箱：允许列表里的 <code>python</code>、<code>node</code>、<code>git</code>、<code>make</code> 仍能执行任意代码</li>
+          <li>“不要读密钥”写在提示词里，是约束，不是强制隔离</li>
+          <li>审批预览可能被截断，也不保证隐藏其他凭据</li>
+          <li><code>.omn/</code> 下的 SQLite 是明文对话，按敏感目录管理</li>
+        </ul>
+      </div>
+    </div>
+    <div class="safety-foot">
+      <span>需要更强隔离时，用 VM 或 sandbox backend。</span>
+      <a href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode#安全边界">完整安全边界见 README →</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <a class="logo" href="#top" aria-label="omn，回到顶部"><span class="mark" aria-hidden="true">&gt;_</span>omn</a>
+      <p>oh-my-minicode · 用 deepagents 构建</p>
+    </div>
+    <nav class="foot-links" aria-label="相关链接">
+      <a href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode">GitHub</a>
+      <a href="https://github.com/Ashitaka-Laputa-IV/oh-my-minicode#readme">README</a>
+      <a href="https://github.com/langchain-ai/deepagents">deepagents</a>
+      <a href="https://github.com/Cygnux-Labs/Tracekit">Tracekit</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
