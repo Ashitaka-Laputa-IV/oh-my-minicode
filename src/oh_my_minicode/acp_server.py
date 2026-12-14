@@ -112,7 +112,6 @@ class OmnAcpServer(AgentServerACP):
 
 def build_acp_server(
     workspace: Path,
-    api_key: str,
     saver: AsyncSqliteSaver,
     *,
     model_factory: Callable[[], Any] | None = None,
@@ -126,7 +125,7 @@ def build_acp_server(
         model = (
             model_factory()
             if model_factory is not None
-            else build_model(api_key, f"acp:{workspace}")
+            else build_model(f"acp:{workspace}")
         )
         return build_agent(
             model,
@@ -146,7 +145,6 @@ def _ensure_not_linked(path: Path) -> None:
 
 async def serve(
     workspace: Path,
-    api_key: str,
     extra_tools: Sequence[Any] = (),
 ) -> int:
     """在 stdio 上运行 ACP server；extra_tools 为工作区 MCP 工具，正常 EOF 返回 0。"""
@@ -165,6 +163,6 @@ async def serve(
         if os.name != "nt":
             database.chmod(0o600)  # checkpoint 是明文，只允许属主读写
         await saver.setup()
-        server = build_acp_server(workspace, api_key, saver, extra_tools=extra_tools)
+        server = build_acp_server(workspace, saver, extra_tools=extra_tools)
         await run_agent(server)
     return 0

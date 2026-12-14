@@ -22,7 +22,7 @@ class FakeModel(BaseChatModel):
         return "fake"
 
     def _get_ls_params(self, **kwargs: Any) -> dict[str, str]:
-        return {"ls_provider": "openai", "ls_model_name": "hy4-flash"}
+        return {"ls_provider": "litellm", "ls_model_name": self.model_name}
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> "FakeModel":
         object.__setattr__(self, "bound_tools", list(tools))

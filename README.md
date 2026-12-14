@@ -8,11 +8,41 @@
 uv sync
 ```
 
-需要设置 OpenCode Go 的 API key：
+需要设置 OpenCode Go 的 API key（默认模型用）：
 
 ```powershell
 $env:OPENCODE_GO_API_KEY = "..."
 ```
+
+## 模型配置
+
+模型通过 [LiteLLM](https://docs.litellm.ai/) 接入，`OMN_MODEL` 使用它的 `provider/model` 格式。以下环境变量全部可选：
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `OMN_MODEL` | `opencode_go/hy4-flash` | LiteLLM 模型名，格式 `provider/model` |
+| `OMN_REQUEST_TIMEOUT` | `300` | 请求超时秒数 |
+
+空字符串和全空白按未设置处理。不设置任何变量时，模型、端点、密钥来源和超时都与原来一致。
+
+密钥和端点按 LiteLLM 的 provider 规则读取：
+
+- OpenCode Go 使用 `OPENCODE_GO_API_KEY` 或 `OPENCODE_API_KEY`；端点由 LiteLLM 按模型选择，通常不用设置。
+- 其他 provider 使用各自的标准变量，例如 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`。
+- 需要覆盖 OpenCode Go 端点时设置 `OPENCODE_GO_API_BASE`；其他 provider 用它自己的 base 变量。
+
+例如：
+
+```powershell
+$env:OMN_MODEL = "anthropic/claude-sonnet-4-5"
+$env:ANTHROPIC_API_KEY = "..."
+```
+
+- `OMN_MODEL` 必须带 provider 前缀；不带前缀 LiteLLM 无法路由。
+- `opencode_go/...` 模型才会检查 OpenCode 密钥；换 provider 后不要求它。
+- `OMN_REQUEST_TIMEOUT` 不是正整数时退出 2，错误发生在 trace、checkpointer 和模型构建之前。
+- CLI 的错误输出会用环境里 `*_API_KEY`、`*_TOKEN` 的值做脱敏，避免 provider 把 key 回显到 stderr。
+- 自定义端点会收到对应 provider 的 API key；只使用可信的 HTTPS 端点。
 
 ## 使用
 
@@ -103,7 +133,7 @@ ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 ke
 
 - `0`：正常结束，有最终回答。拒绝工具但模型仍给出最终回答时也是 0。
 - `1`：已经开始跑，但没跑完（异常、没有最终回答、审批中止或中断结构非法，或 API key 被端点拒绝）。
-- `2`：还没开始跑（缺 `--task`、`--path` 不是绝对路径或无效、没有 key）。
+- `2`：还没开始跑（缺 `--task`、`--path` 不是绝对路径或无效、模型配置非法、没有 key）。
 
 命令或工具本身失败不算 CLI 失败，它只是工具结果，agent 可以继续处理。
 

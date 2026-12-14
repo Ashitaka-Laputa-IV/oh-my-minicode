@@ -3,7 +3,7 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,20 +13,27 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from oh_my_minicode.agent import (
+    DEFAULT_MODEL,
+    DEFAULT_REQUEST_TIMEOUT,
     GATED_TOOLS,
+    MODEL_ENV,
+    OPENCODE_KEY_ENVS,
+    REQUEST_TIMEOUT_ENV,
     ApprovalAborted,
+    ConfigError,
     InvalidApprovalRequestError,
     _is_tty,
     _make_console,
+    _redact,
     _sanitize_display,
     build_agent,
     build_checkpointer,
     build_model,
+    missing_opencode_key,
+    resolve_settings,
     run,
 )
 from oh_my_minicode.mcp import load_mcp_tools
-
-KEY_ENV = "OPENCODE_GO_API_KEY"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,7 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="omn",
         description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
         epilog=(
-            f"运行前请设置 {KEY_ENV}。"
+            f"运行前请设置 {OPENCODE_KEY_ENVS[0]}（或 {OPENCODE_KEY_ENVS[1]}）。"
+            f"模型用 {MODEL_ENV} 覆盖（LiteLLM 模型名，如 opencode_go/hy4-flash）；"
+            "其他 provider 用各自的密钥变量，如 OPENAI_API_KEY、ANTHROPIC_API_KEY。"
+            f"{REQUEST_TIMEOUT_ENV} 可选；默认模型 {DEFAULT_MODEL}，超时 "
+            f"{DEFAULT_REQUEST_TIMEOUT} 秒。"
             "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
@@ -146,7 +157,28 @@ def _print_final(text: str, console: Console) -> None:
     stream.flush()
 
 
-def _print_error(console: Console, message: str) -> None:
+def _secret_values() -> tuple[str, ...]:
+    """收集环境中的密钥，避免 provider 错误信息把 key 回显到 stderr。"""
+    values = {
+        value
+        for name, value in os.environ.items()
+        if name.upper().endswith(("_API_KEY", "_TOKEN"))
+        and len(value) >= 8
+    }
+    for name in OPENCODE_KEY_ENVS:
+        value = os.environ.get(name)
+        if value:
+            values.add(value)
+    # 长 key 先替换，避免一个 key 是另一个 key 前缀时留下尾巴。
+    return tuple(sorted(values, key=len, reverse=True))
+
+
+def _print_error(
+    console: Console,
+    message: str,
+    redactions: Sequence[str] = (),
+) -> None:
+    message = _redact(message, tuple(redactions))
     console.print(f"[red]error:[/] {escape(_sanitize_display(message))}")
 
 
@@ -192,6 +224,8 @@ def _repl(
     reset: Callable[[], None],
     output: Console,
     error: Console,
+    *,
+    redactions: Sequence[str] = (),
 ) -> int:
     """运行交互式会话，直到 /exit、/quit 或 EOF。"""
     output.print("[bold]交互模式[/] [dim]输入 /help 查看命令，/exit 退出。[/]")
@@ -223,12 +257,12 @@ def _repl(
             continue
         except (ApprovalAborted, InvalidApprovalRequestError) as exc:
             reset_ok = _try_reset(reset, error)
-            _print_error(error, str(exc))
+            _print_error(error, str(exc), redactions)
             if reset_ok:
                 error.print("[yellow]审批中止，当前会话历史已清空。[/]")
             continue
         except Exception as exc:  # noqa: BLE001 - REPL must survive a failed turn
-            _print_error(error, str(exc))
+            _print_error(error, str(exc), redactions)
             error.print("[dim]本轮失败；如果下一轮状态异常，输入 /reset。[/]")
             continue
 
@@ -249,9 +283,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--path is not a directory: {path}")
     path = path.resolve()
 
-    api_key = os.environ.get(KEY_ENV)
-    if not api_key:
-        _print_error(err_console, f"{KEY_ENV} is not set")
+    redactions = _secret_values()
+    try:
+        settings = resolve_settings()
+    except ConfigError as exc:
+        _print_error(err_console, str(exc), redactions)
+        return 2
+
+    if missing_opencode_key(settings):
+        _print_error(
+            err_console,
+            f"{OPENCODE_KEY_ENVS[0]} or {OPENCODE_KEY_ENVS[1]} is not set",
+            redactions,
+        )
         return 2
 
     if args.acp:
@@ -273,18 +317,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         mcp_tools = load_mcp_tools(path)
     except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
-        _print_error(err_console, str(exc))
+        _print_error(err_console, str(exc), redactions)
         return 2
 
     try:
         if args.acp:
             from oh_my_minicode import acp_server
 
-            return asyncio.run(acp_server.serve(path, api_key, mcp_tools))
+            return asyncio.run(acp_server.serve(path, mcp_tools))
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
-        model = build_model(api_key, args.session)
+        model = build_model(args.session, settings)
         config = {"configurable": {"thread_id": args.session}, "recursion_limit": 100}
         with build_checkpointer(path, args.session) as checkpointer:
             agent = build_agent(
@@ -299,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                     agent,
                     task,
                     config,
-                    redactions=(api_key,),
+                    redactions=redactions,
                     decide=decide,
                     show_actions=tty and not args.yes,
                     console=out_console,
@@ -315,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
                     lambda: checkpointer.delete_thread(args.session),
                     out_console,
                     err_console,
+                    redactions=redactions,
                 )
         if trace_handle is not None:
             _export_trace(trace_handle, path, err_console)
@@ -323,5 +368,5 @@ def main(argv: list[str] | None = None) -> int:
         _print_error(err_console, "interrupted")
         return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary must report any run failure
-        _print_error(err_console, str(exc))
+        _print_error(err_console, str(exc), redactions)
         return 1

@@ -38,7 +38,6 @@ def _server(
 ) -> OmnAcpServer:
     return build_acp_server(
         tmp_path,
-        "key",
         saver,
         model_factory=lambda: model,
         extra_tools=extra_tools,
@@ -46,7 +45,7 @@ def _server(
 
 
 def test_initialize_disables_image_and_advertises_load(tmp_path: Path):
-    server = build_acp_server(tmp_path, "key", object())
+    server = build_acp_server(tmp_path, object())
 
     response = asyncio.run(server.initialize(1))
 
@@ -59,7 +58,7 @@ def test_initialize_disables_image_and_advertises_load(tmp_path: Path):
 
 
 def test_new_session_rejects_relative_cwd(tmp_path: Path):
-    server = build_acp_server(tmp_path, "key", object())
+    server = build_acp_server(tmp_path, object())
 
     with pytest.raises(RequestError):
         asyncio.run(server.new_session(cwd="."))
@@ -67,17 +66,17 @@ def test_new_session_rejects_relative_cwd(tmp_path: Path):
 
 def test_new_session_rejects_other_workspace(tmp_path: Path):
     (tmp_path / "other").mkdir()
-    server = build_acp_server(tmp_path, "key", object())
+    server = build_acp_server(tmp_path, object())
 
     with pytest.raises(RequestError):
         asyncio.run(server.new_session(cwd=str(tmp_path / "other")))
 
 
 def test_build_acp_server_sets_model_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    seen: list[tuple[str, str]] = []
+    seen: list[str] = []
 
-    def fake_build_model(api_key: str, session: str) -> FakeModel:
-        seen.append((api_key, session))
+    def fake_build_model(session: str) -> FakeModel:
+        seen.append(session)
         return FakeModel(responses=[_final()])
 
     monkeypatch.setattr(acp_server, "build_model", fake_build_model)
@@ -85,12 +84,12 @@ def test_build_acp_server_sets_model_session(tmp_path: Path, monkeypatch: pytest
     async def scenario() -> None:
         async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
             await saver.setup()
-            server = build_acp_server(tmp_path, "key", saver)
+            server = build_acp_server(tmp_path, saver)
             await server.new_session(cwd=str(tmp_path))
 
     asyncio.run(scenario())
 
-    assert seen == [("key", f"acp:{tmp_path.resolve()}")]
+    assert seen == [f"acp:{tmp_path.resolve()}"]
 
 
 def test_new_session_ignores_acp_extras(tmp_path: Path):
@@ -110,7 +109,7 @@ def test_new_session_ignores_acp_extras(tmp_path: Path):
 
 def test_load_session_rejects_other_workspace(tmp_path: Path):
     (tmp_path / "other").mkdir()
-    server = build_acp_server(tmp_path, "key", object())
+    server = build_acp_server(tmp_path, object())
 
     with pytest.raises(RequestError):
         asyncio.run(
@@ -378,7 +377,7 @@ def test_serve_runs_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caps
 
     monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
 
-    code = asyncio.run(serve(tmp_path, "key"))
+    code = asyncio.run(serve(tmp_path))
 
     assert code == 0
     assert len(calls) == 1
@@ -399,7 +398,7 @@ def test_serve_forwards_extra_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(acp_server, "build_acp_server", fake_build_acp_server)
     monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
 
-    asyncio.run(serve(tmp_path, "key", ["mcp-tool"]))
+    asyncio.run(serve(tmp_path, ["mcp-tool"]))
 
     assert seen == [["mcp-tool"]]
 
@@ -427,7 +426,6 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
             await saver.setup()
             server = build_acp_server(
                 tmp_path,
-                "key",
                 saver,
                 model_factory=lambda: FakeModel(responses=[_final()]),
                 extra_tools=[tool],
@@ -444,7 +442,7 @@ def test_serve_rejects_linked_database(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "acp.sqlite")
 
     with pytest.raises(RuntimeError, match="linked ACP path"):
-        asyncio.run(serve(tmp_path, "key"))
+        asyncio.run(serve(tmp_path))
 
 
 def test_serve_rejects_linked_database_sidecar(
@@ -455,7 +453,7 @@ def test_serve_rejects_linked_database_sidecar(
     monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "acp.sqlite-wal")
 
     with pytest.raises(RuntimeError, match="linked ACP path"):
-        asyncio.run(serve(tmp_path, "key"))
+        asyncio.run(serve(tmp_path))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
@@ -468,7 +466,7 @@ def test_serve_restricts_artifact_permissions(
 
     monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
 
-    asyncio.run(serve(tmp_path, "key"))
+    asyncio.run(serve(tmp_path))
 
     assert stat.S_IMODE((tmp_path / ".omn").stat().st_mode) == 0o700
     assert stat.S_IMODE((tmp_path / ".omn" / "acp.sqlite").stat().st_mode) == 0o600

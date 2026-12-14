@@ -9,6 +9,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,8 @@ from deepagents.backends import (
     StateBackend,
 )
 from deepagents.middleware.summarization import create_summarization_tool_middleware
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
+from langchain_litellm import ChatLiteLLM
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from rich.console import Console
@@ -34,8 +36,12 @@ from rich.markup import escape
 
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
-DEFAULT_MODEL = "hy4-flash"
-BASE_URL = "https://opencode.ai/inference/go/openai/v1"
+OPENCODE_PROVIDER = "opencode_go"
+DEFAULT_MODEL = f"{OPENCODE_PROVIDER}/hy4-flash"
+DEFAULT_REQUEST_TIMEOUT = 300
+MODEL_ENV = "OMN_MODEL"
+REQUEST_TIMEOUT_ENV = "OMN_REQUEST_TIMEOUT"
+OPENCODE_KEY_ENVS = ("OPENCODE_GO_API_KEY", "OPENCODE_API_KEY")
 USER_AGENT = "oh-my-minicode/0.1"
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
@@ -102,8 +108,72 @@ APPROVAL_PREVIEW_LIMIT = 2000
 GATED_TOOLS = ("execute", "write_file", "edit_file", "delete")
 
 
+class ConfigError(RuntimeError):
+    pass
+
+
 class NoFinalAnswerError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    model: str
+    request_timeout: int
+
+
+def _env(name: str) -> str | None:
+    """读取环境变量；空字符串和全空白按未设置处理。"""
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
+def _positive_int(name: str, value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a positive integer, got {value!r}") from exc
+    if number <= 0:
+        raise ConfigError(f"{name} must be a positive integer, got {value!r}")
+    return number
+
+
+def resolve_settings() -> ModelSettings:
+    """从 OMN_* 环境变量解析模型接入配置；不设置时保持原来的默认行为。"""
+    model = _env(MODEL_ENV) or DEFAULT_MODEL
+    timeout_value = _env(REQUEST_TIMEOUT_ENV)
+    timeout = (
+        DEFAULT_REQUEST_TIMEOUT
+        if timeout_value is None
+        else _positive_int(REQUEST_TIMEOUT_ENV, timeout_value)
+    )
+    return ModelSettings(model=model, request_timeout=timeout)
+
+
+def missing_opencode_key(settings: ModelSettings) -> bool:
+    """只有 OpenCode Go 模型需要专用密钥；其他 provider 交给 LiteLLM。"""
+    return settings.model.startswith(f"{OPENCODE_PROVIDER}/") and not any(
+        _env(name) for name in OPENCODE_KEY_ENVS
+    )
+
+
+def build_model(
+    session: str | None,
+    settings: ModelSettings | None = None,
+) -> ChatLiteLLM:
+    if settings is None:
+        settings = resolve_settings()
+    model_kwargs = {}
+    if session:
+        model_kwargs["litellm_session_id"] = str(
+            uuid.uuid5(SESSION_NAMESPACE, session)
+        )
+    return ChatLiteLLM(
+        model=settings.model,
+        request_timeout=settings.request_timeout,
+        model_kwargs=model_kwargs,
+        extra_headers={"User-Agent": USER_AGENT},
+    )
 
 
 class ApprovalAborted(RuntimeError):
@@ -122,20 +192,6 @@ def _approval_gate(
         name: {"allowed_decisions": ["approve", "reject"]}
         for name in (*GATED_TOOLS, *extra_tool_names)
     }
-
-
-def build_model(api_key: str, session: str | None) -> ChatOpenAI:
-    headers = {"User-Agent": USER_AGENT}
-    if session:
-        headers["x-opencode-session"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
-    return ChatOpenAI(
-        model=DEFAULT_MODEL,
-        base_url=BASE_URL,
-        api_key=api_key,
-        use_responses_api=False,
-        request_timeout=300,
-        default_headers=headers,
-    )
 
 
 def shell_env() -> dict[str, str]:
@@ -192,7 +248,7 @@ def build_system_prompt(resolved_path: Path) -> str:
 
 
 def build_agent(
-    model: ChatOpenAI,
+    model: BaseChatModel,
     resolved_path: Path,
     checkpointer: Any = None,
     *,
@@ -225,7 +281,7 @@ def build_agent(
     if skills is not None:
         subagent["skills"] = skills
     register_harness_profile(
-        f"openai:{DEFAULT_MODEL}",
+        "litellm",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
     )
     return create_deep_agent(

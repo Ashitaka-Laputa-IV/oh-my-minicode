@@ -14,8 +14,11 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import StructuredTool
 
 from oh_my_minicode.agent import (
-    BASE_URL,
     DEFAULT_MODEL,
+    MODEL_ENV,
+    REQUEST_TIMEOUT_ENV,
+    ConfigError,
+    ModelSettings,
     NoFinalAnswerError,
     build_agent,
     build_backend,
@@ -23,8 +26,14 @@ from oh_my_minicode.agent import (
     build_memory,
     build_model,
     ensure_omn_dir,
+    resolve_settings,
     shell_env,
 )
+
+
+def _clear_model_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (MODEL_ENV, REQUEST_TIMEOUT_ENV):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -58,24 +67,105 @@ def _system_text(messages: list[Any]) -> str:
     return "\n".join(parts)
 
 
-def test_build_model_uses_opencode_endpoint_and_stable_session_header():
-    model = build_model("dummy", "session-a")
+def test_build_model_uses_litellm_provider_and_stable_session_id(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _clear_model_env(monkeypatch)
+    model = build_model("session-a")
 
-    assert model.model_name == DEFAULT_MODEL
-    assert model.openai_api_base == BASE_URL
-    assert model.use_responses_api is False
+    assert model.model == "opencode_go/hy4-flash"
+    assert model.api_base is None
+    assert model.api_key is None
     assert model.request_timeout == 300
-    assert model.default_headers["User-Agent"] == "oh-my-minicode/0.1"
-    assert model.default_headers["x-opencode-session"]
-    assert model._get_ls_params()["ls_provider"] == "openai"
+    assert model.extra_headers["User-Agent"] == "oh-my-minicode/0.1"
+    assert model.model_kwargs["litellm_session_id"]
+    assert model._get_ls_params()["ls_provider"] == "litellm"
     assert model._get_ls_params()["ls_model_name"] == DEFAULT_MODEL
 
-    same = build_model("dummy", "session-a")
-    other = build_model("dummy", "session-b")
-    assert same.default_headers["x-opencode-session"] == model.default_headers["x-opencode-session"]
-    assert other.default_headers["x-opencode-session"] != model.default_headers["x-opencode-session"]
-    assert "x-opencode-session" not in build_model("dummy", None).default_headers
-    assert "x-opencode-session" not in build_model("dummy", "").default_headers
+    same = build_model("session-a")
+    other = build_model("session-b")
+    assert same.model_kwargs["litellm_session_id"] == model.model_kwargs["litellm_session_id"]
+    assert other.model_kwargs["litellm_session_id"] != model.model_kwargs["litellm_session_id"]
+    assert "litellm_session_id" not in build_model(None).model_kwargs
+    assert "litellm_session_id" not in build_model("").model_kwargs
+
+
+def test_custom_model_uses_litellm_provider_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _clear_model_env(monkeypatch)
+    settings = ModelSettings("anthropic/claude-sonnet-4-5", 30)
+
+    model = build_model("session-a", settings)
+
+    assert model.model == "anthropic/claude-sonnet-4-5"
+    assert model.api_base is None
+    assert model.api_key is None
+    assert model.request_timeout == 30
+    assert model.model_kwargs["litellm_session_id"]
+
+
+def test_resolve_settings_defaults(monkeypatch: pytest.MonkeyPatch):
+    _clear_model_env(monkeypatch)
+
+    settings = resolve_settings()
+
+    assert settings.model == DEFAULT_MODEL
+    assert settings.request_timeout == 300
+
+
+def test_resolve_settings_overrides_model_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _clear_model_env(monkeypatch)
+    monkeypatch.setenv(MODEL_ENV, "anthropic/claude-sonnet-4-5")
+    monkeypatch.setenv(REQUEST_TIMEOUT_ENV, "42")
+
+    settings = resolve_settings()
+
+    assert settings.model == "anthropic/claude-sonnet-4-5"
+    assert settings.request_timeout == 42
+
+
+def test_blank_model_env_falls_back_to_defaults(monkeypatch: pytest.MonkeyPatch):
+    _clear_model_env(monkeypatch)
+    for name in (MODEL_ENV, REQUEST_TIMEOUT_ENV):
+        monkeypatch.setenv(name, "   ")
+
+    settings = resolve_settings()
+
+    assert settings.model == DEFAULT_MODEL
+    assert settings.request_timeout == 300
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "-1"])
+def test_invalid_request_timeout_is_config_error(
+    value: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _clear_model_env(monkeypatch)
+    monkeypatch.setenv(REQUEST_TIMEOUT_ENV, value)
+
+    with pytest.raises(ConfigError, match=REQUEST_TIMEOUT_ENV):
+        resolve_settings()
+
+
+def test_harness_profile_registers_for_litellm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from oh_my_minicode import agent as agent_module
+
+    registered: list[str] = []
+    monkeypatch.setattr(
+        agent_module,
+        "register_harness_profile",
+        lambda key, profile: registered.append(key),
+    )
+
+    build_agent(FakeModel(responses=[_final()]), tmp_path, use_approval=False)
+
+    assert registered == ["litellm"]
 
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):

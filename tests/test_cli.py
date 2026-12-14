@@ -15,6 +15,17 @@ from oh_my_minicode.agent import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _clean_model_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "OMN_MODEL",
+        "OMN_REQUEST_TIMEOUT",
+        "OPENCODE_GO_API_KEY",
+        "OPENCODE_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _install_stubs(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -34,9 +45,9 @@ def _install_stubs(
     def fake_export(handle: object, path: Path, console: object = None):
         recorded.setdefault("export", []).append((handle, path))
 
-    def fake_build_model(api_key: str, session: str):
-        recorded["api_key"] = api_key
+    def fake_build_model(session: str, settings: object = None):
         recorded["session"] = session
+        recorded["settings"] = settings
         return "model"
 
     class FakeSaver:
@@ -177,7 +188,9 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
         "configurable": {"thread_id": "custom"},
         "recursion_limit": 100,
     }
-    assert recorded["redactions"] == ("dummy",)
+    assert "dummy" in recorded["redactions"]
+    assert recorded["settings"].model == "opencode_go/hy4-flash"
+    assert recorded["settings"].request_timeout == 300
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
     assert recorded["console"] is not None
@@ -278,6 +291,7 @@ def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     recorded = _install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -287,6 +301,120 @@ def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "OPENCODE_GO_API_KEY" in captured.err
     assert "instrument" not in recorded
     assert "export" not in recorded
+
+
+def test_model_env_overrides_are_passed_to_build_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.setenv("OMN_MODEL", "anthropic/claude-sonnet-4-5")
+    monkeypatch.setenv("OMN_REQUEST_TIMEOUT", "42")
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    settings = recorded["settings"]
+    assert code == 0
+    assert settings.model == "anthropic/claude-sonnet-4-5"
+    assert settings.request_timeout == 42
+
+
+def test_custom_model_does_not_require_opencode_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.setenv("OMN_MODEL", "anthropic/claude-sonnet-4-5")
+    monkeypatch.delenv("OPENCODE_GO_API_KEY")
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    assert code == 0
+    assert recorded["settings"].model == "anthropic/claude-sonnet-4-5"
+
+
+def test_agent_error_redacts_environment_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    secret = "sk-test-secret-value-123456"
+    _install_stubs(monkeypatch, error=RuntimeError(f"Incorrect API key: {secret}"))
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert secret not in err
+    assert "[redacted]" in err
+
+
+def test_repl_error_redacts_environment_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    secret = "sk-test-secret-value-123456"
+    _install_stubs(
+        monkeypatch,
+        interactive=True,
+        error=RuntimeError(f"Incorrect API key: {secret}"),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+    _feed_inputs(monkeypatch, "hello", "/exit")
+
+    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i"])
+
+    err = capsys.readouterr().err
+    assert code == 0
+    assert secret not in err
+    assert "[redacted]" in err
+
+
+def test_invalid_timeout_exits_two_before_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.setenv("OMN_REQUEST_TIMEOUT", "abc")
+
+    code = cli.main(
+        ["--path", str(tmp_path), "--task", "hello", "--trace"]
+    )
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "OMN_REQUEST_TIMEOUT" in err
+    assert "session" not in recorded
+    assert "instrument" not in recorded
+    assert "checkpointer_session" not in recorded
+    assert not (tmp_path / ".omn").exists()
+
+
+def test_help_lists_model_config_and_ignores_invalid_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch)
+    monkeypatch.setenv("OMN_REQUEST_TIMEOUT", "abc")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+
+    text = capsys.readouterr().out
+    assert exc.value.code == 0
+    for expected in (
+        "OMN_MODEL",
+        "OMN_REQUEST_TIMEOUT",
+        "OPENCODE_GO_API_KEY",
+        "OPENCODE_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "opencode_go/hy4-flash",
+    ):
+        assert expected in text
 
 
 def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -859,10 +987,10 @@ def test_acp_dispatches_to_serve(
     capsys,
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
-    calls: list[tuple[Path, str, list[Any]]] = []
+    calls: list[tuple[Path, list[Any]]] = []
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
-        calls.append((path, api_key, extra_tools))
+    async def fake_serve(path: Path, extra_tools: list[Any]) -> int:
+        calls.append((path, extra_tools))
         return 0
 
     monkeypatch.setattr(acp_server, "serve", fake_serve)
@@ -871,7 +999,7 @@ def test_acp_dispatches_to_serve(
 
     captured = capsys.readouterr()
     assert code == 0
-    assert calls == [(tmp_path.resolve(), "dummy", [])]
+    assert calls == [(tmp_path.resolve(), [])]
     assert captured.out == ""
     assert "非交互环境" not in captured.err
 
@@ -885,7 +1013,7 @@ def test_acp_passes_mcp_tools_to_serve(
     monkeypatch.setattr(cli, "load_mcp_tools", lambda _path: [tool])
     calls: list[list[Any]] = []
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+    async def fake_serve(path: Path, extra_tools: list[Any]) -> int:
         calls.append(extra_tools)
         return 0
 
@@ -924,7 +1052,7 @@ def test_acp_error_maps_to_exit_one(
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+    async def fake_serve(path: Path, extra_tools: list[Any]) -> int:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(acp_server, "serve", fake_serve)
