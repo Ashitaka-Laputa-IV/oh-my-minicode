@@ -29,6 +29,15 @@
     --max: 1120px;
   }
 
+  /* shortcut: 子集只覆盖终端当前文案，改字后要重新生成，见 fonts/README.md */
+  @font-face {
+    font-family: "Terminal CJK Mono";
+    src: url("fonts/noto-sans-mono-cjk-sc-subset.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+
   *, *::before, *::after { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
@@ -229,7 +238,7 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    font: 12px var(--mono);
+    font: 12px "Terminal CJK Mono", var(--mono);
     color: var(--dim);
   }
   .term-body {
@@ -237,7 +246,7 @@
     padding: 17px 18px 18px;
     overflow-x: auto;
     white-space: pre;
-    font: 12.75px/1.85 var(--mono);
+    font: 12.75px/1.85 "Terminal CJK Mono", var(--mono);
     color: #c7cfdd;
   }
   .term-body .p { color: var(--green); }
@@ -249,7 +258,7 @@
   .term-note {
     margin: 10px 2px 0;
     text-align: right;
-    font: 11.5px var(--mono);
+    font: 11.5px "Terminal CJK Mono", var(--mono);
     color: #525a69;
   }
 
