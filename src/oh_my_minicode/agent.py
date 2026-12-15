@@ -35,8 +35,6 @@ from rich.markup import escape
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
 DEFAULT_MODEL = "opencode_go/hy4-flash"
-BASE_URL = "https://opencode.ai/inference/go/openai/v1"
-USER_AGENT = "oh-my-minicode/0.1"
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
 # 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
@@ -125,10 +123,13 @@ def _approval_gate(
 
 
 def build_model(api_key: str, session: str | None) -> ChatLiteLLM:
+    model_kwargs = {}
+    if session:
+        model_kwargs["litellm_session_id"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
     return ChatLiteLLM(
         model=DEFAULT_MODEL,
         api_key=api_key,
-        model_kwargs={"litellm_session_id": str(uuid.uuid5(SESSION_NAMESPACE, session))},
+        model_kwargs=model_kwargs,
     )
 
 

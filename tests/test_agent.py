@@ -14,7 +14,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import StructuredTool
 
 from oh_my_minicode.agent import (
-    BASE_URL,
     DEFAULT_MODEL,
     NoFinalAnswerError,
     build_agent,
@@ -58,24 +57,21 @@ def _system_text(messages: list[Any]) -> str:
     return "\n".join(parts)
 
 
-def test_build_model_uses_opencode_endpoint_and_stable_session_header():
+def test_build_model_uses_litellm_with_stable_session_id():
     model = build_model("dummy", "session-a")
 
-    assert model.model_name == DEFAULT_MODEL
-    assert model.openai_api_base == BASE_URL
-    assert model.use_responses_api is False
-    assert model.request_timeout == 300
-    assert model.default_headers["User-Agent"] == "oh-my-minicode/0.1"
-    assert model.default_headers["x-opencode-session"]
-    assert model._get_ls_params()["ls_provider"] == "openai"
+    assert model.model == DEFAULT_MODEL
+    assert model.api_key == "dummy"
+    assert model._get_ls_params()["ls_provider"] == "litellm"
     assert model._get_ls_params()["ls_model_name"] == DEFAULT_MODEL
+    assert model.model_kwargs["litellm_session_id"]
 
     same = build_model("dummy", "session-a")
     other = build_model("dummy", "session-b")
-    assert same.default_headers["x-opencode-session"] == model.default_headers["x-opencode-session"]
-    assert other.default_headers["x-opencode-session"] != model.default_headers["x-opencode-session"]
-    assert "x-opencode-session" not in build_model("dummy", None).default_headers
-    assert "x-opencode-session" not in build_model("dummy", "").default_headers
+    assert same.model_kwargs["litellm_session_id"] == model.model_kwargs["litellm_session_id"]
+    assert other.model_kwargs["litellm_session_id"] != model.model_kwargs["litellm_session_id"]
+    assert "litellm_session_id" not in build_model("dummy", None).model_kwargs
+    assert "litellm_session_id" not in build_model("dummy", "").model_kwargs
 
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):
