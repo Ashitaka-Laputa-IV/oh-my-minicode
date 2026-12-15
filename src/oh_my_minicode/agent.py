@@ -26,7 +26,7 @@ from deepagents.backends import (
     StateBackend,
 )
 from deepagents.middleware.summarization import create_summarization_tool_middleware
-from langchain_openai import ChatOpenAI
+from langchain_litellm import ChatLiteLLM
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from rich.console import Console
@@ -34,7 +34,7 @@ from rich.markup import escape
 
 from oh_my_minicode.middleware import ShellPolicyMiddleware
 
-DEFAULT_MODEL = "hy4-flash"
+DEFAULT_MODEL = "opencode_go/hy4-flash"
 BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 USER_AGENT = "oh-my-minicode/0.1"
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
@@ -124,17 +124,11 @@ def _approval_gate(
     }
 
 
-def build_model(api_key: str, session: str | None) -> ChatOpenAI:
-    headers = {"User-Agent": USER_AGENT}
-    if session:
-        headers["x-opencode-session"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
-    return ChatOpenAI(
+def build_model(api_key: str, session: str | None) -> ChatLiteLLM:
+    return ChatLiteLLM(
         model=DEFAULT_MODEL,
-        base_url=BASE_URL,
         api_key=api_key,
-        use_responses_api=False,
-        request_timeout=300,
-        default_headers=headers,
+        model_kwargs={"litellm_session_id": str(uuid.uuid5(SESSION_NAMESPACE, session))},
     )
 
 
@@ -192,7 +186,7 @@ def build_system_prompt(resolved_path: Path) -> str:
 
 
 def build_agent(
-    model: ChatOpenAI,
+    model: ChatLiteLLM,
     resolved_path: Path,
     checkpointer: Any = None,
     *,
