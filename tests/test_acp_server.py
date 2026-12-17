@@ -14,6 +14,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from oh_my_minicode import acp_server
 from oh_my_minicode.acp_server import OmnAcpServer, build_acp_server, serve
+from oh_my_minicode.config import Settings
 
 
 def _message_text(message: Any) -> str:
@@ -74,10 +75,15 @@ def test_new_session_rejects_other_workspace(tmp_path: Path):
 
 
 def test_build_acp_server_sets_model_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    seen: list[tuple[str, str]] = []
+    seen: list[tuple[str, str, Settings | None]] = []
+    settings = Settings(model="opencode_go/acp-model", request_timeout=9.5)
 
-    def fake_build_model(api_key: str, session: str) -> FakeModel:
-        seen.append((api_key, session))
+    def fake_build_model(
+        api_key: str,
+        session: str,
+        settings: Settings | None = None,
+    ) -> FakeModel:
+        seen.append((api_key, session, settings))
         return FakeModel(responses=[_final()])
 
     monkeypatch.setattr(acp_server, "build_model", fake_build_model)
@@ -85,12 +91,12 @@ def test_build_acp_server_sets_model_session(tmp_path: Path, monkeypatch: pytest
     async def scenario() -> None:
         async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
             await saver.setup()
-            server = build_acp_server(tmp_path, "key", saver)
+            server = build_acp_server(tmp_path, "key", saver, settings=settings)
             await server.new_session(cwd=str(tmp_path))
 
     asyncio.run(scenario())
 
-    assert seen == [("key", f"acp:{tmp_path.resolve()}")]
+    assert seen == [("key", f"acp:{tmp_path.resolve()}", settings)]
 
 
 def test_new_session_ignores_acp_extras(tmp_path: Path):
@@ -402,6 +408,25 @@ def test_serve_forwards_extra_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     asyncio.run(serve(tmp_path, "key", ["mcp-tool"]))
 
     assert seen == [["mcp-tool"]]
+
+
+def test_serve_forwards_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seen: list[Settings | None] = []
+    settings = Settings(model="opencode_go/acp-model")
+
+    def fake_build_acp_server(*_args: Any, **kwargs: Any) -> object:
+        seen.append(kwargs.get("settings"))
+        return object()
+
+    async def fake_run_agent(_server: Any) -> None:
+        return None
+
+    monkeypatch.setattr(acp_server, "build_acp_server", fake_build_acp_server)
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    asyncio.run(serve(tmp_path, "key", settings=settings))
+
+    assert seen == [settings]
 
 
 def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -11,10 +11,12 @@ import pytest
 from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
 from deepagents.backends import CompositeBackend, LocalShellBackend
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
+from langchain_litellm import ChatLiteLLM
 
 from oh_my_minicode.agent import (
-    DEFAULT_MODEL,
+    EXECUTE_DESCRIPTION,
     NoFinalAnswerError,
     build_agent,
     build_backend,
@@ -24,6 +26,7 @@ from oh_my_minicode.agent import (
     ensure_omn_dir,
     shell_env,
 )
+from oh_my_minicode.config import DEFAULT_MODEL, Settings
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -72,6 +75,52 @@ def test_build_model_uses_litellm_with_stable_session_id():
     assert other.model_kwargs["litellm_session_id"] != model.model_kwargs["litellm_session_id"]
     assert "litellm_session_id" not in build_model("dummy", None).model_kwargs
     assert "litellm_session_id" not in build_model("dummy", "").model_kwargs
+
+
+def test_build_model_uses_settings_model_and_optional_timeout():
+    settings = Settings(model="opencode_go/custom-model", request_timeout=12.5)
+
+    model = build_model("dummy", "session-a", settings)
+
+    assert model.model == "opencode_go/custom-model"
+    assert model.request_timeout == 12.5
+    assert build_model("dummy", "session-a").request_timeout is None
+
+
+def test_litellm_harness_profile_overrides_execute_description(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    captured: dict[str, Any] = {}
+
+    def fake_bind_tools(self: Any, tools: Any, *args: Any, **kwargs: Any) -> Any:
+        captured["tools"] = list(tools)
+        return self
+
+    def fake_generate(
+        self: Any,
+        messages: Any,
+        stop: Any = None,
+        run_manager: Any = None,
+        stream: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=_final())])
+
+    monkeypatch.setattr(ChatLiteLLM, "bind_tools", fake_bind_tools)
+    monkeypatch.setattr(ChatLiteLLM, "_generate", fake_generate)
+    model = build_model(
+        "dummy",
+        "session-a",
+        Settings(model="opencode_go/another-model"),
+    )
+    agent = build_agent(model, tmp_path, use_approval=False)
+    _run(agent, "hello")
+
+    execute = next(
+        tool for tool in captured["tools"] if _tool_name(tool) == "execute"
+    )
+    assert _tool_description(execute) == EXECUTE_DESCRIPTION
 
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):

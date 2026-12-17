@@ -13,6 +13,16 @@ from oh_my_minicode.agent import (
     InvalidApprovalRequestError,
     NoFinalAnswerError,
 )
+from oh_my_minicode.config import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_MODEL,
+    DEFAULT_RECURSION_LIMIT,
+    ENV_API_KEY_ENV,
+    ENV_MODEL,
+    ENV_RECURSION_LIMIT,
+    ENV_REQUEST_TIMEOUT,
+    Settings,
+)
 
 
 def _install_stubs(
@@ -24,6 +34,13 @@ def _install_stubs(
     interactive: bool = False,
 ) -> dict[str, object]:
     recorded: dict[str, object] = {}
+    for name in (
+        ENV_MODEL,
+        ENV_API_KEY_ENV,
+        ENV_REQUEST_TIMEOUT,
+        ENV_RECURSION_LIMIT,
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     monkeypatch.setattr(cli, "_is_interactive", lambda: interactive)
 
@@ -34,9 +51,14 @@ def _install_stubs(
     def fake_export(handle: object, path: Path, console: object = None):
         recorded.setdefault("export", []).append((handle, path))
 
-    def fake_build_model(api_key: str, session: str):
+    def fake_build_model(
+        api_key: str,
+        session: str,
+        settings: Settings | None = None,
+    ):
         recorded["api_key"] = api_key
         recorded["session"] = session
+        recorded["settings"] = settings
         return "model"
 
     class FakeSaver:
@@ -185,6 +207,128 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["checkpointer_session"] == "custom"
     assert recorded["instrument"] == ["omn:custom"]
     assert recorded["export"] == [("handle", tmp_path.resolve())]
+    assert recorded["settings"] == Settings(
+        model=DEFAULT_MODEL,
+        api_key_env=DEFAULT_API_KEY_ENV,
+        request_timeout=None,
+        recursion_limit=DEFAULT_RECURSION_LIMIT,
+    )
+
+
+def test_settings_override_model_timeout_and_recursion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.setenv(ENV_MODEL, "opencode_go/custom-model")
+    monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "12.5")
+    monkeypatch.setenv(ENV_RECURSION_LIMIT, "250")
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    assert code == 0
+    assert recorded["settings"] == Settings(
+        model="opencode_go/custom-model",
+        api_key_env=DEFAULT_API_KEY_ENV,
+        request_timeout=12.5,
+        recursion_limit=250,
+    )
+    assert recorded["config"]["recursion_limit"] == 250
+
+
+def test_custom_api_key_env_reads_and_redacts_value(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.delenv("OPENCODE_GO_API_KEY")
+    monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
+    monkeypatch.setenv("CUSTOM_OMN_KEY", "custom-secret")
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    assert code == 0
+    assert recorded["api_key"] == "custom-secret"
+    assert recorded["redactions"] == ("custom-secret",)
+
+
+def test_missing_custom_api_key_names_the_variable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    _install_stubs(monkeypatch)
+    monkeypatch.delenv("OPENCODE_GO_API_KEY")
+    monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
+    monkeypatch.delenv("CUSTOM_OMN_KEY", raising=False)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "CUSTOM_OMN_KEY" in captured.err
+    assert "OPENCODE_GO_API_KEY" not in captured.err
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "message"),
+    [
+        (ENV_REQUEST_TIMEOUT, "abc", "OMN_REQUEST_TIMEOUT"),
+        (ENV_REQUEST_TIMEOUT, "0", "OMN_REQUEST_TIMEOUT"),
+        (ENV_REQUEST_TIMEOUT, "-3", "OMN_REQUEST_TIMEOUT"),
+        (ENV_RECURSION_LIMIT, "abc", "OMN_RECURSION_LIMIT"),
+        (ENV_RECURSION_LIMIT, "0", "OMN_RECURSION_LIMIT"),
+        (ENV_RECURSION_LIMIT, "-3", "OMN_RECURSION_LIMIT"),
+    ],
+)
+def test_invalid_settings_exit_two_before_run(
+    variable: str,
+    value: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    recorded = _install_stubs(monkeypatch)
+    monkeypatch.setenv(variable, value)
+
+    code = cli.main(["--path", str(tmp_path), "--task", "hello", "--trace"])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert message in captured.err
+    assert "api_key" not in recorded
+    assert "agent_path" not in recorded
+    assert "instrument" not in recorded
+
+
+def test_help_ignores_invalid_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "not-a-number")
+    monkeypatch.setenv(ENV_RECURSION_LIMIT, "0")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+
+    assert exc.value.code == 0
+    assert "--task" in capsys.readouterr().out
+
+
+def test_help_uses_configured_api_key_env(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+
+    text = capsys.readouterr().out
+    assert exc.value.code == 0
+    assert "CUSTOM_OMN_KEY" in text
+    assert ENV_API_KEY_ENV in text
 
 
 def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -861,7 +1005,13 @@ def test_acp_dispatches_to_serve(
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     calls: list[tuple[Path, str, list[Any]]] = []
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+    async def fake_serve(
+        path: Path,
+        api_key: str,
+        extra_tools: list[Any],
+        *,
+        settings: Any = None,
+    ) -> int:
         calls.append((path, api_key, extra_tools))
         return 0
 
@@ -885,7 +1035,13 @@ def test_acp_passes_mcp_tools_to_serve(
     monkeypatch.setattr(cli, "load_mcp_tools", lambda _path: [tool])
     calls: list[list[Any]] = []
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+    async def fake_serve(
+        path: Path,
+        api_key: str,
+        extra_tools: list[Any],
+        *,
+        settings: Any = None,
+    ) -> int:
         calls.append(extra_tools)
         return 0
 
@@ -924,7 +1080,13 @@ def test_acp_error_maps_to_exit_one(
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
 
-    async def fake_serve(path: Path, api_key: str, extra_tools: list[Any]) -> int:
+    async def fake_serve(
+        path: Path,
+        api_key: str,
+        extra_tools: list[Any],
+        *,
+        settings: Any = None,
+    ) -> int:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(acp_server, "serve", fake_serve)

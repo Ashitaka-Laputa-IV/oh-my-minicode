@@ -11,6 +11,8 @@ from deepagents_acp.server import AgentServerACP, AgentSessionContext
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from oh_my_minicode.agent import build_agent, build_model, ensure_omn_dir
+from oh_my_minicode.config import Settings
+from oh_my_minicode.paths import acp_db_path
 
 
 def _validate_request(
@@ -117,16 +119,18 @@ def build_acp_server(
     *,
     model_factory: Callable[[], Any] | None = None,
     extra_tools: Sequence[Any] = (),
+    settings: Settings | None = None,
 ) -> OmnAcpServer:
     """构造 ACP server；saver、extra_tools 由调用方提供。"""
     workspace = workspace.resolve()
+    effective_settings = settings or Settings()
 
     def graph_factory(context: AgentSessionContext) -> Any:
         _validate_request(context.cwd, (), (), workspace)
         model = (
             model_factory()
             if model_factory is not None
-            else build_model(api_key, f"acp:{workspace}")
+            else build_model(api_key, f"acp:{workspace}", effective_settings)
         )
         return build_agent(
             model,
@@ -148,11 +152,13 @@ async def serve(
     workspace: Path,
     api_key: str,
     extra_tools: Sequence[Any] = (),
+    *,
+    settings: Settings | None = None,
 ) -> int:
     """在 stdio 上运行 ACP server；extra_tools 为工作区 MCP 工具，正常 EOF 返回 0。"""
     workspace = workspace.resolve()
-    omn_dir = ensure_omn_dir(workspace)
-    database = omn_dir / "acp.sqlite"
+    ensure_omn_dir(workspace)
+    database = acp_db_path(workspace)
     for path in (
         database,
         database.with_name(f"{database.name}-wal"),
@@ -165,6 +171,12 @@ async def serve(
         if os.name != "nt":
             database.chmod(0o600)  # checkpoint 是明文，只允许属主读写
         await saver.setup()
-        server = build_acp_server(workspace, api_key, saver, extra_tools=extra_tools)
+        server = build_acp_server(
+            workspace,
+            api_key,
+            saver,
+            extra_tools=extra_tools,
+            settings=settings,
+        )
         await run_agent(server)
     return 0

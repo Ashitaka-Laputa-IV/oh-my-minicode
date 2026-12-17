@@ -32,10 +32,17 @@ from langgraph.types import Command
 from rich.console import Console
 from rich.markup import escape
 
+from oh_my_minicode import paths
+from oh_my_minicode.config import Settings
+from oh_my_minicode.constants import (
+    APPROVAL_PREVIEW_LIMIT,
+    ARG_LIMIT,
+    GATED_TOOLS,
+    LITELLM_PROFILE_PROVIDER,
+    RESULT_LIMIT,
+    SESSION_NAMESPACE,
+)
 from oh_my_minicode.middleware import ShellPolicyMiddleware
-
-DEFAULT_MODEL = "opencode_go/hy4-flash"
-SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
 # 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
 SHELL_ENV_ALLOWLIST = {
@@ -88,16 +95,11 @@ EXECUTE_DESCRIPTION = (
     "在主机上执行 shell 命令，工作目录为工作区根目录。"
     "这不是隔离的沙箱：命令以调用者的权限运行。"
     "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
-    "读写取密钥/环境变量、git、.omn/和提权等会被拒绝。"
+    f"读写取密钥/环境变量、git、{paths.OMN_DIR_NAME}/和提权等会被拒绝。"
     "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
     "换一种安全的做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
 )
-
-ARG_LIMIT = 160
-RESULT_LIMIT = 200
-APPROVAL_PREVIEW_LIMIT = 2000
-GATED_TOOLS = ("execute", "write_file", "edit_file", "delete")
 
 
 class NoFinalAnswerError(RuntimeError):
@@ -122,15 +124,23 @@ def _approval_gate(
     }
 
 
-def build_model(api_key: str, session: str | None) -> ChatLiteLLM:
+def build_model(
+    api_key: str,
+    session: str | None,
+    settings: Settings | None = None,
+) -> ChatLiteLLM:
+    settings = settings or Settings()
     model_kwargs = {}
     if session:
         model_kwargs["litellm_session_id"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
-    return ChatLiteLLM(
-        model=DEFAULT_MODEL,
-        api_key=api_key,
-        model_kwargs=model_kwargs,
-    )
+    kwargs: dict[str, Any] = {
+        "model": settings.model,
+        "api_key": api_key,
+        "model_kwargs": model_kwargs,
+    }
+    if settings.request_timeout is not None:
+        kwargs["request_timeout"] = settings.request_timeout
+    return ChatLiteLLM(**kwargs)
 
 
 def shell_env() -> dict[str, str]:
@@ -145,8 +155,8 @@ def build_backend(resolved_path: Path) -> CompositeBackend:
             # permissions 不允许和可执行 default 共存，除非所有 permission
             # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
-            "/large_tool_results/": StateBackend(),
-            "/conversation_history/": StateBackend(),
+            paths.LARGE_TOOL_RESULTS_PATH: StateBackend(),
+            paths.CONVERSATION_HISTORY_PATH: StateBackend(),
         },
     )
 
@@ -154,7 +164,7 @@ def build_backend(resolved_path: Path) -> CompositeBackend:
 def build_memory(backend: CompositeBackend) -> MemoryMiddleware:
     return MemoryMiddleware(
         backend=backend,
-        sources=["/AGENTS.md"],
+        sources=[paths.AGENTS_MD_PATH],
         system_prompt=MEMORY_PROMPT,
     )
 
@@ -210,7 +220,11 @@ def build_agent(
     system_prompt = build_system_prompt(resolved_path)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
-    skills = ["/skills/"] if (resolved_path / "skills").is_dir() else None
+    skills = (
+        [paths.SKILLS_PATH]
+        if (resolved_path / paths.SKILLS_DIR_NAME).is_dir()
+        else None
+    )
     subagent = {
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
@@ -220,7 +234,7 @@ def build_agent(
     if skills is not None:
         subagent["skills"] = skills
     register_harness_profile(
-        f"openai:{DEFAULT_MODEL}",
+        LITELLM_PROFILE_PROVIDER,
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
     )
     return create_deep_agent(
@@ -253,7 +267,13 @@ def build_agent(
             ),
             FilesystemPermission(
                 operations=["read", "write"],
-                paths=["/.env", "/.git", "/.git/**", "/.omn", "/.omn/**"],
+                paths=[
+                    "/.env",
+                    "/.git",
+                    "/.git/**",
+                    paths.OMN_VIRTUAL_PATH,
+                    f"{paths.OMN_VIRTUAL_PATH}/**",
+                ],
                 mode="deny",
             ),
         ],
@@ -275,16 +295,16 @@ def _session_filename(session: str) -> str:
 
 def ensure_omn_dir(resolved_path: Path) -> Path:
     """创建并校验工作区的 `.omn` 目录；POSIX 下收紧到 0700。"""
-    omn_dir = resolved_path / ".omn"
-    if omn_dir.is_symlink() or omn_dir.is_junction():
-        raise RuntimeError(f"refusing to use a linked history directory: {omn_dir}")
-    omn_dir.mkdir(parents=True, exist_ok=True)
+    omn_path = paths.omn_dir(resolved_path)
+    if omn_path.is_symlink() or omn_path.is_junction():
+        raise RuntimeError(f"refusing to use a linked history directory: {omn_path}")
+    omn_path.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
-        omn_dir.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
-    gitignore = omn_dir / ".gitignore"
+        omn_path.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
+    gitignore = omn_path / paths.OMN_GITIGNORE_FILENAME
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
-    return omn_dir
+    return omn_path
 
 
 @contextmanager
