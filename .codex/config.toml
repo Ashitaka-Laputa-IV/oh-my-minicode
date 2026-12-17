@@ -1,0 +1,7 @@
+# 项目级 Codex 配置：与 .opencode/opencode.jsonc 中的 MCP 保持一致。
+
+[mcp_servers.docs-langchain]
+url = "https://docs.langchain.com/mcp"
+
+[mcp_servers.reference-langchain]
+url = "https://reference.langchain.com/mcp"
