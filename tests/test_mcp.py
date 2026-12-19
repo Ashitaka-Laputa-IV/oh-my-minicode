@@ -8,7 +8,7 @@ import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
-from oh_my_minicode import constants, mcp
+from oh_my_minicode import mcp
 from oh_my_minicode.mcp import load_mcp_tools
 
 
@@ -123,10 +123,6 @@ def test_duplicate_tool_names_are_rejected(
 
     with pytest.raises(RuntimeError, match="冲突"):
         load_mcp_tools(tmp_path)
-
-
-def test_reserved_tool_names_are_shared_with_constants():
-    assert mcp.RESERVED_TOOL_NAMES is constants.RESERVED_TOOL_NAMES
 
 
 def test_tool_conflicting_with_reserved_name_is_rejected(

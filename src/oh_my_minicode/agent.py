@@ -34,15 +34,13 @@ from rich.markup import escape
 
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
-from oh_my_minicode.constants import (
-    APPROVAL_PREVIEW_LIMIT,
-    ARG_LIMIT,
-    GATED_TOOLS,
-    LITELLM_PROFILE_PROVIDER,
-    RESULT_LIMIT,
-    SESSION_NAMESPACE,
-)
+from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.middleware import ShellPolicyMiddleware
+
+ARG_LIMIT = 160
+RESULT_LIMIT = 200
+APPROVAL_PREVIEW_LIMIT = 2000
+SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
 # 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
 SHELL_ENV_ALLOWLIST = {
@@ -220,11 +218,7 @@ def build_agent(
     system_prompt = build_system_prompt(resolved_path)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
-    skills = (
-        [paths.SKILLS_PATH]
-        if (resolved_path / paths.SKILLS_DIR_NAME).is_dir()
-        else None
-    )
+    skills = [paths.SKILLS_PATH] if (resolved_path / "skills").is_dir() else None
     subagent = {
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
@@ -234,7 +228,7 @@ def build_agent(
     if skills is not None:
         subagent["skills"] = skills
     register_harness_profile(
-        LITELLM_PROFILE_PROVIDER,
+        "litellm",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
     )
     return create_deep_agent(
@@ -295,13 +289,13 @@ def _session_filename(session: str) -> str:
 
 def ensure_omn_dir(resolved_path: Path) -> Path:
     """创建并校验工作区的 `.omn` 目录；POSIX 下收紧到 0700。"""
-    omn_path = paths.omn_dir(resolved_path)
+    omn_path = resolved_path / paths.OMN_DIR_NAME
     if omn_path.is_symlink() or omn_path.is_junction():
         raise RuntimeError(f"refusing to use a linked history directory: {omn_path}")
     omn_path.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         omn_path.chmod(0o700)  # 会话和 trace 都是明文，只允许当前用户进入
-    gitignore = omn_path / paths.OMN_GITIGNORE_FILENAME
+    gitignore = omn_path / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
     return omn_path

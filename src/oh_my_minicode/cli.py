@@ -31,11 +31,7 @@ from oh_my_minicode.config import (
 )
 from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.mcp import load_mcp_tools
-from oh_my_minicode.paths import (
-    MCP_CONFIG_FILENAME,
-    OMN_DIR_NAME,
-    trace_export_path,
-)
+from oh_my_minicode.paths import OMN_DIR_NAME
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝，--yes 自动批准。"
-            f"工作区 {OMN_DIR_NAME}/{MCP_CONFIG_FILENAME} 里的 HTTP MCP 工具会自动加载，"
+            f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具会自动加载，"
             "并和受控工具一样审批。"
             "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
             "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
@@ -115,7 +111,7 @@ def _export_trace(
 ) -> None:
     """把本次 Tracekit 记录导出到工作区 .omn/；失败只警告，不影响任务结果。"""
     # shortcut: `tracekit last` 取最新一条 run；并行会话同时跑时应改用 export --run <id>。
-    out = trace_export_path(resolved_path)
+    out = resolved_path / OMN_DIR_NAME / "last.tkb"
     if console is None:
         console = _make_console(sys.stderr)
     try:
