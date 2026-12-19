@@ -13,7 +13,6 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from oh_my_minicode.agent import (
-    GATED_TOOLS,
     ApprovalAborted,
     InvalidApprovalRequestError,
     _is_tty,
@@ -24,23 +23,31 @@ from oh_my_minicode.agent import (
     build_model,
     run,
 )
+from oh_my_minicode.config import (
+    DEFAULT_API_KEY_ENV,
+    ENV_API_KEY_ENV,
+    ConfigError,
+    load_settings,
+)
+from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.mcp import load_mcp_tools
-
-KEY_ENV = "OPENCODE_GO_API_KEY"
+from oh_my_minicode.paths import OMN_DIR_NAME
 
 
 def build_parser() -> argparse.ArgumentParser:
+    api_key_env = os.environ.get(ENV_API_KEY_ENV) or DEFAULT_API_KEY_ENV
     parser = argparse.ArgumentParser(
         prog="omn",
         description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
         epilog=(
-            f"运行前请设置 {KEY_ENV}。"
-            "历史记录保存在 <path>/.omn/<session>.sqlite 下，并已被 git 忽略。"
+            f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
+            f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>.sqlite 下，并已被 git 忽略。"
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝，--yes 自动批准。"
-            "工作区 .omn/mcp.json 里的 HTTP MCP 工具会自动加载，并和受控工具一样审批。"
+            f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具会自动加载，"
+            "并和受控工具一样审批。"
             "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
             "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
             "不能与 --yes/--trace 同用。"
@@ -104,7 +111,7 @@ def _export_trace(
 ) -> None:
     """把本次 Tracekit 记录导出到工作区 .omn/；失败只警告，不影响任务结果。"""
     # shortcut: `tracekit last` 取最新一条 run；并行会话同时跑时应改用 export --run <id>。
-    out = resolved_path / ".omn" / "last.tkb"
+    out = resolved_path / OMN_DIR_NAME / "last.tkb"
     if console is None:
         console = _make_console(sys.stderr)
     try:
@@ -249,9 +256,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--path is not a directory: {path}")
     path = path.resolve()
 
-    api_key = os.environ.get(KEY_ENV)
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        _print_error(err_console, str(exc))
+        return 2
+
+    api_key = os.environ.get(settings.api_key_env)
     if not api_key:
-        _print_error(err_console, f"{KEY_ENV} is not set")
+        _print_error(err_console, f"{settings.api_key_env} is not set")
         return 2
 
     if args.acp:
@@ -280,12 +293,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.acp:
             from oh_my_minicode import acp_server
 
-            return asyncio.run(acp_server.serve(path, api_key, mcp_tools))
+            return asyncio.run(
+                acp_server.serve(path, api_key, mcp_tools, settings=settings)
+            )
         trace_handle = None
         if args.trace:
             trace_handle = tracekit.instrument(f"omn:{args.session}")
-        model = build_model(api_key, args.session)
-        config = {"configurable": {"thread_id": args.session}, "recursion_limit": 100}
+        model = build_model(api_key, args.session, settings)
+        config = {
+            "configurable": {"thread_id": args.session},
+            "recursion_limit": settings.recursion_limit,
+        }
         with build_checkpointer(path, args.session) as checkpointer:
             agent = build_agent(
                 model,

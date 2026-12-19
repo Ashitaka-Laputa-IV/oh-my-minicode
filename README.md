@@ -8,11 +8,24 @@
 uv sync
 ```
 
-需要设置 OpenCode Go 的 API key：
+默认需要设置 OpenCode Go 的 API key：
 
 ```powershell
 $env:OPENCODE_GO_API_KEY = "..."
 ```
+
+## 环境变量
+
+运行时配置只通过环境变量覆盖，不设置时保持默认行为：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `OMN_MODEL` | `opencode_go/hy4-flash` | 传给 `ChatLiteLLM(model=...)` 的模型名 |
+| `OMN_API_KEY_ENV` | `OPENCODE_GO_API_KEY` | CLI 从这里指定的环境变量读取密钥 |
+| `OMN_REQUEST_TIMEOUT` | 未设置 | 设置时作为 `request_timeout` 传给 `ChatLiteLLM`，必须为正数 |
+| `OMN_RECURSION_LIMIT` | `100` | 运行配置的 `recursion_limit`，必须为正整数 |
+
+`OMN_REQUEST_TIMEOUT` 和 `OMN_RECURSION_LIMIT` 非法时会在运行前报错并返回退出码 2。`--help` 不受这些环境影响。
 
 ## 使用
 
@@ -40,7 +53,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 
 ## ACP 编辑器
 
-`--acp` 启动一个基于 stdio 的 ACP server，底层使用官方 `deepagents-acp` 适配器，供 Zed、JetBrains、Neovim 等支持 ACP 的编辑器使用。一个 server 进程只服务一个工作区；启动前设置 `OPENCODE_GO_API_KEY`，并用 `--path` 指定工作区绝对路径。
+`--acp` 启动一个基于 stdio 的 ACP server，底层使用官方 `deepagents-acp` 适配器，供 Zed、JetBrains、Neovim 等支持 ACP 的编辑器使用。一个 server 进程只服务一个工作区；启动前设置 `OPENCODE_GO_API_KEY`（或 `OMN_API_KEY_ENV` 指定的变量），并用 `--path` 指定工作区绝对路径。
 
 Zed 的 `settings.json` 示例（按实际路径替换）：
 

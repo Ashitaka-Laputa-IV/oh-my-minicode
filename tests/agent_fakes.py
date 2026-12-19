@@ -7,7 +7,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from oh_my_minicode.agent import DEFAULT_MODEL, run
+from oh_my_minicode.agent import run
+from oh_my_minicode.config import DEFAULT_MODEL
 
 
 class FakeModel(BaseChatModel):
@@ -22,7 +23,7 @@ class FakeModel(BaseChatModel):
         return "fake"
 
     def _get_ls_params(self, **kwargs: Any) -> dict[str, str]:
-        return {"ls_provider": "openai", "ls_model_name": "hy4-flash"}
+        return {"ls_provider": "litellm", "ls_model_name": self.model_name}
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> "FakeModel":
         object.__setattr__(self, "bound_tools", list(tools))

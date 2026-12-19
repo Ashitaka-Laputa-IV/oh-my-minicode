@@ -10,6 +10,9 @@ from typing import Any
 
 from langchain_core.tools import BaseTool, StructuredTool
 
+from oh_my_minicode.paths import OMN_DIR_NAME
+
+# deepagents 内置工具名；新增内置工具时同步，避免 MCP 工具覆盖。
 _RESERVED = frozenset(
     "compact_conversation delete edit_file execute glob grep ls read_file "  # noqa: SIM905
     "task write_file write_todos".split()
@@ -44,7 +47,7 @@ async def _discover(servers: dict[str, Any]) -> list[BaseTool]:
 
 def load_mcp_tools(workspace: Path) -> list[BaseTool]:
     """读取 .omn/mcp.json 并返回同步 MCP 工具；没有配置时返回空列表。"""
-    path = workspace / ".omn" / "mcp.json"
+    path = workspace / OMN_DIR_NAME / "mcp.json"
     if not path.exists():
         return []
     try:
