@@ -40,6 +40,7 @@ from oh_my_minicode.middleware import ShellPolicyMiddleware
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
 APPROVAL_PREVIEW_LIMIT = 2000
+# 固定值；修改会让已有会话的 litellm_session_id 改变。
 SESSION_NAMESPACE = uuid.UUID("6f1a7f1e-6f6f-4f6f-8f6f-6f6f6f6f6f6f")
 
 # 代理和镜像变量让 execute 里的 uv/pip 沿用本机配置；代理或镜像 URL 若带凭据会被子进程读到。
@@ -227,6 +228,7 @@ def build_agent(
     }
     if skills is not None:
         subagent["skills"] = skills
+    # ChatLiteLLM 上报的 ls_provider 是 `litellm`，deepagents 按它匹配 profile。
     register_harness_profile(
         "litellm",
         HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),

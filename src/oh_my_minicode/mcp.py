@@ -12,6 +12,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 
 from oh_my_minicode.paths import OMN_DIR_NAME
 
+# deepagents 内置工具名；新增内置工具时同步，避免 MCP 工具覆盖。
 _RESERVED = frozenset(
     "compact_conversation delete edit_file execute glob grep ls read_file "  # noqa: SIM905
     "task write_file write_todos".split()

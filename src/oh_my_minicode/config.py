@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 DEFAULT_MODEL = "opencode_go/hy4-flash"
+# 环境变量名，不是密钥本身；实际密钥只在运行时从该变量读取。
 DEFAULT_API_KEY_ENV = "OPENCODE_GO_API_KEY"
 DEFAULT_RECURSION_LIMIT = 100
 
