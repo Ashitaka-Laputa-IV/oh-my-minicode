@@ -1,0 +1,30 @@
+diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+index eb50585d..1aa82562 100644
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -190,6 +190,9 @@ class Blueprint(Scaffold):
+             root_path=root_path,
+         )
+ 
++        if not name:
++            raise ValueError("'name' may not be empty.")
++
+         if "." in name:
+             raise ValueError("'name' may not contain a dot '.' character.")
+ 
+diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py
+index d46b769b..1716401b 100644
+--- a/tests/test_blueprints.py
++++ b/tests/test_blueprints.py
+@@ -319,6 +319,11 @@ def test_route_decorator_custom_endpoint(app, client):
+     assert client.get("/py/bar/foo").data == b"bp.bar_foo"
+ 
+ 
++def test_blueprint_name_must_not_be_empty():
++    with pytest.raises(ValueError, match="may not be empty"):
++        flask.Blueprint("", __name__)
++
++
+ def test_route_decorator_custom_endpoint_with_dots(app, client):
+     bp = flask.Blueprint("bp", __name__)
+ 

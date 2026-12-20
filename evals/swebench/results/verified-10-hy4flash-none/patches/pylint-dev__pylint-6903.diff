@@ -1,0 +1,59 @@
+diff --git a/pylint/lint/run.py b/pylint/lint/run.py
+index a7e5d557..90943f16 100644
+--- a/pylint/lint/run.py
++++ b/pylint/lint/run.py
+@@ -52,12 +52,12 @@ def _query_cpu() -> int | None:
+         with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as file:
+             cpu_period = int(file.read().rstrip())
+         # Divide quota by period and you should get num of allotted CPU to the container, rounded down if fractional.
+-        avail_cpu = int(cpu_quota / cpu_period)
++        avail_cpu = max(1, int(cpu_quota / cpu_period))
+     elif Path("/sys/fs/cgroup/cpu/cpu.shares").is_file():
+         with open("/sys/fs/cgroup/cpu/cpu.shares", encoding="utf-8") as file:
+             cpu_shares = int(file.read().rstrip())
+         # For AWS, gives correct value * 1024.
+-        avail_cpu = int(cpu_shares / 1024)
++        avail_cpu = max(1, int(cpu_shares / 1024))
+     return avail_cpu
+ 
+ 
+diff --git a/tests/test_cpu_count.py b/tests/test_cpu_count.py
+new file mode 100644
+index 00000000..c67f5ff6
+--- /dev/null
++++ b/tests/test_cpu_count.py
+@@ -0,0 +1,34 @@
++# Licensed under the GPL: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
++# For details: https://github.com/PyCQA/pylint/blob/main/LICENSE
++# Copyright (c) https://github.com/PyCQA/pylint/blob/main/CONTRIBUTORS.txt
++# pylint: disable=missing-module-docstring, missing-function-docstring
++
++from __future__ import annotations
++
++from pathlib import Path
++from unittest.mock import mock_open, patch
++
++from pylint.lint.run import _query_cpu
++
++
++def test_query_cpu_never_returns_zero_for_low_shares() -> None:
++    """In Kubernetes, cpu.shares can be lower than 1024, which used to yield 0."""
++
++    def is_file(path: str) -> bool:
++        return path in {
++            "/sys/fs/cgroup/cpu/cpu.cfs_quota_us",
++            "/sys/fs/cgroup/cpu/cpu.shares",
++        }
++
++    contents = {
++        "/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "-1",
++        "/sys/fs/cgroup/cpu/cpu.shares": "2",
++    }
++
++    def open_mock(path: str, encoding: str):  # pylint: disable=unused-argument
++        return mock_open(read_data=contents[path])()
++
++    with patch.object(Path, "is_file", side_effect=is_file), patch(
++        "builtins.open", side_effect=open_mock
++    ):
++        assert _query_cpu() == 1

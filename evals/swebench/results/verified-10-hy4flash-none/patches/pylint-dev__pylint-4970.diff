@@ -1,0 +1,98 @@
+diff --git a/ChangeLog b/ChangeLog
+index 97af302a..6f953988 100644
+--- a/ChangeLog
++++ b/ChangeLog
+@@ -10,6 +10,8 @@ Release date: TBA
+ ..
+   Put new features here and also in 'doc/whatsnew/2.11.rst'
+ 
++* Setting ``min-similarity-lines`` to 0 now disables the duplicate code check (``R0801``).
++
+ * The python3 porting mode checker and it's ``py3k`` option were removed. You can still find it in older pylint
+   versions.
+ 
+diff --git a/pylint/checkers/similar.py b/pylint/checkers/similar.py
+index c65b1c89..91d1c2f0 100644
+--- a/pylint/checkers/similar.py
++++ b/pylint/checkers/similar.py
+@@ -390,10 +390,14 @@ class Similar:
+ 
+     def run(self) -> None:
+         """start looking for similarities and display results on stdout"""
++        if self.min_lines <= 0:
++            return
+         self._display_sims(self._compute_sims())
+ 
+     def _compute_sims(self) -> List[Tuple[int, Set[LinesChunkLimits_T]]]:
+         """compute similarities in appended files"""
++        if self.min_lines <= 0:
++            return []
+         no_duplicates: Dict[int, List[Set[LinesChunkLimits_T]]] = defaultdict(list)
+ 
+         for commonality in self._iter_sims():
+@@ -739,7 +743,8 @@ class SimilarChecker(BaseChecker, Similar, MapReduceMixin):
+                 "default": DEFAULT_MIN_SIMILARITY_LINE,
+                 "type": "int",
+                 "metavar": "<int>",
+-                "help": "Minimum lines number of a similarity.",
++                "help": "Minimum lines number of a similarity. "
++                "Setting this to 0 disables the duplicate code check.",
+             },
+         ),
+         (
+@@ -825,11 +830,15 @@ class SimilarChecker(BaseChecker, Similar, MapReduceMixin):
+ 
+         stream must implement the readlines method
+         """
++        if self.min_lines <= 0:
++            return
+         with node.stream() as stream:
+             self.append_stream(self.linter.current_name, stream, node.file_encoding)
+ 
+     def close(self):
+         """compute and display similarities on closing (i.e. end of parsing)"""
++        if self.min_lines <= 0:
++            return
+         total = sum(len(lineset) for lineset in self.linesets)
+         duplicated = 0
+         stats = self.stats
+diff --git a/pylintrc b/pylintrc
+index 6acebfbf..4d09a020 100644
+--- a/pylintrc
++++ b/pylintrc
+@@ -117,7 +117,7 @@ notes=FIXME,XXX,TODO
+ 
+ [SIMILARITIES]
+ 
+-# Minimum lines number of a similarity.
++# Minimum lines number of a similarity. Setting this to 0 disables the duplicate code check.
+ min-similarity-lines=4
+ 
+ # Ignore comments when computing similarities.
+diff --git a/tests/checkers/unittest_similar.py b/tests/checkers/unittest_similar.py
+index 4ddf2029..81c005e4 100644
+--- a/tests/checkers/unittest_similar.py
++++ b/tests/checkers/unittest_similar.py
+@@ -502,3 +502,22 @@ def test_get_map_data() -> None:
+         # There doesn't seem to be a faster way of doing this, yet.
+         lines = (linespec.text for linespec in lineset_obj.stripped_lines)
+         assert tuple(expected_lines) == tuple(lines)
++
++
++def test_min_similarity_lines_zero_disables_check() -> None:
++    """Setting min-similarity-lines to 0 disables the duplicate code check."""
++    output = StringIO()
++    with redirect_stdout(output), pytest.raises(SystemExit) as ex:
++        similar.Run(["-d", "0", SIMILAR1, SIMILAR2])
++    assert ex.value.code == 0
++    assert output.getvalue().strip() == ""
++
++
++def test_min_similarity_lines_zero_disables_checker() -> None:
++    """A linter configured with min-similarity-lines=0 emits no R0801."""
++    reporter = Reporter()
++    linter = PyLinter(reporter=reporter)
++    linter.register_checker(similar.SimilarChecker(linter))
++    linter.set_option("min-similarity-lines", 0)
++    linter.check([SIMILAR1, SIMILAR2])
++    assert "R0801" not in reporter.message_ids

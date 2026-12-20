@@ -1,0 +1,91 @@
+diff --git a/changelog/7324.bugfix.rst b/changelog/7324.bugfix.rst
+new file mode 100644
+index 000000000..81e28d848
+--- /dev/null
++++ b/changelog/7324.bugfix.rst
+@@ -0,0 +1 @@
++Fixed a crash in debug builds of Python 3.8+ when a keyword expression contains identifiers such as ``True``, ``False``, or ``None``. These are now correctly treated as ordinary identifiers passed to the matcher.
+diff --git a/src/_pytest/mark/expression.py b/src/_pytest/mark/expression.py
+index 04c73411a..82eb925e1 100644
+--- a/src/_pytest/mark/expression.py
++++ b/src/_pytest/mark/expression.py
+@@ -129,7 +129,12 @@ class Scanner:
+ 
+ def expression(s: Scanner) -> ast.Expression:
+     if s.accept(TokenType.EOF):
+-        ret = ast.NameConstant(False)  # type: ast.expr
++        # ast.NameConstant works on Python 3.5-3.11, ast.Constant on 3.6+.
++        nameconstant_node = getattr(ast, "Constant", None)
++        if nameconstant_node is not None:
++            ret = nameconstant_node(value=False)  # type: ast.expr
++        else:
++            ret = ast.NameConstant(value=False)  # type: ignore # type: ast.expr
+     else:
+         ret = expr(s)
+         s.accept(TokenType.EOF, reject=True)
+@@ -161,7 +166,24 @@ def not_expr(s: Scanner) -> ast.expr:
+         return ret
+     ident = s.accept(TokenType.IDENT)
+     if ident:
+-        return ast.Name(ident.value, ast.Load())
++        # Use a Subscript instead of a Name so that identifiers which happen to
++        # be Python keywords/constants (e.g. "True", "False", "None") are treated
++        # as ordinary strings looked up in the matcher. In debug builds of Python
++        # 3.8+, compiling `ast.Name("True")` aborts the interpreter.
++        # ast.Str works on Python 3.5-3.11, ast.Constant on 3.6+ including 3.12+.
++        str_node = getattr(ast, "Constant", None)
++        if str_node is not None:
++            str_expr = str_node(value=ident.value)
++        else:
++            str_expr = ast.Str(s=ident.value)  # type: ignore
++        # Python < 3.9 requires the slice to be wrapped in ast.Index.
++        index_node = getattr(ast, "Index", None)
++        if index_node is not None:
++            str_expr = index_node(value=str_expr)
++        return ast.Subscript(
++            value=ast.Name("_pytest_mark_expression_matcher", ast.Load()),
++            slice=str_expr,  # type: ignore
++        )
+     s.reject((TokenType.NOT, TokenType.LPAREN, TokenType.IDENT))
+ 
+ 
+@@ -213,6 +235,10 @@ class Expression:
+         Returns whether the expression matches or not.
+         """
+         ret = eval(
+-            self.code, {"__builtins__": {}}, MatcherAdapter(matcher)
++            self.code,
++            {
++                "__builtins__": {},
++                "_pytest_mark_expression_matcher": MatcherAdapter(matcher),
++            },
+         )  # type: bool
+         return ret
+diff --git a/testing/test_mark_expression.py b/testing/test_mark_expression.py
+index 335888618..8ab4e5cb4 100644
+--- a/testing/test_mark_expression.py
++++ b/testing/test_mark_expression.py
+@@ -130,6 +130,7 @@ def test_syntax_errors(expr: str, column: int, message: str) -> None:
+         "123.232",
+         "True",
+         "False",
++        "None",
+         "if",
+         "else",
+         "while",
+@@ -166,3 +167,15 @@ def test_valid_idents(ident: str) -> None:
+ def test_invalid_idents(ident: str) -> None:
+     with pytest.raises(ParseError):
+         evaluate(ident, lambda ident: True)
++
++
++@pytest.mark.parametrize("kw", ("True", "False", "None"))
++def test_keywords_are_matched_not_compiled(kw: str) -> None:
++    """Regression test for crash on debug builds of Python 3.8+.
++
++    Identifiers such as "True", "False", "None" must be treated as ordinary
++    strings passed to the matcher, not compiled as Python name constants.
++    """
++    assert evaluate(kw, lambda ident: ident == kw)
++    assert not evaluate(kw, lambda ident: ident != kw)
++    assert evaluate("not " + kw, lambda ident: ident != kw)

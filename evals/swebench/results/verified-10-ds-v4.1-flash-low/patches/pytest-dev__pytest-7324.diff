@@ -1,0 +1,57 @@
+diff --git a/changelog/7324.bugfix.rst b/changelog/7324.bugfix.rst
+new file mode 100644
+index 000000000..eac17ea1b
+--- /dev/null
++++ b/changelog/7324.bugfix.rst
+@@ -0,0 +1,2 @@
++Fix crash when compiling match expressions containing identifiers such as
++``True``, ``False`` or ``None`` on debug builds of Python 3.8+.
+diff --git a/src/_pytest/mark/expression.py b/src/_pytest/mark/expression.py
+index 04c73411a..e393a652f 100644
+--- a/src/_pytest/mark/expression.py
++++ b/src/_pytest/mark/expression.py
+@@ -38,6 +38,26 @@ __all__ = [
+     "ParseError",
+ ]
+ 
++# Identifiers in the expression are arbitrary strings, not necessarily valid
++# Python identifiers (e.g. "True", "False", "None", "if", "1234", "a+b").
++# Compiling an ast.Name using one of the special names ("True", "False",
++# "None") crashes debug builds of Python 3.8+ (see bpo-40870), so encode all
++# identifiers into safe, valid Python identifiers and decode them again when
++# the matcher is called.
++_IDENT_PREFIX = "_pytest_mark_expression_ident_"
++
++
++def _encode_ident(value: str) -> str:
++    return _IDENT_PREFIX + value.encode("utf-8", "surrogatepass").hex()
++
++
++def _decode_ident(value: str) -> str:
++    if value.startswith(_IDENT_PREFIX):
++        return bytes.fromhex(value[len(_IDENT_PREFIX) :]).decode(
++            "utf-8", "surrogatepass"
++        )
++    return value
++
+ 
+ class TokenType(enum.Enum):
+     LPAREN = "left parenthesis"
+@@ -161,7 +181,7 @@ def not_expr(s: Scanner) -> ast.expr:
+         return ret
+     ident = s.accept(TokenType.IDENT)
+     if ident:
+-        return ast.Name(ident.value, ast.Load())
++        return ast.Name(_encode_ident(ident.value), ast.Load())
+     s.reject((TokenType.NOT, TokenType.LPAREN, TokenType.IDENT))
+ 
+ 
+@@ -172,7 +192,7 @@ class MatcherAdapter(Mapping[str, bool]):
+         self.matcher = matcher
+ 
+     def __getitem__(self, key: str) -> bool:
+-        return self.matcher(key)
++        return self.matcher(_decode_ident(key))
+ 
+     def __iter__(self) -> Iterator[str]:
+         raise NotImplementedError()
