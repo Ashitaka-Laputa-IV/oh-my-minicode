@@ -125,6 +125,17 @@ def test_duplicate_tool_names_are_rejected(
         load_mcp_tools(tmp_path)
 
 
+def test_tool_conflicting_with_reserved_name_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _write_config(tmp_path, {"mcpServers": {"read": {"url": "http://x"}}})
+    _install_adapter(monkeypatch, [_tool("file")])
+
+    with pytest.raises(RuntimeError, match="冲突"):
+        load_mcp_tools(tmp_path)
+
+
 def test_overlong_tool_name_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
