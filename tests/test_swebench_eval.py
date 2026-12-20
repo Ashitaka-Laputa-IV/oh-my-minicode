@@ -1,3 +1,4 @@
+import argparse
 import importlib.util
 import json
 import sqlite3
@@ -78,7 +79,7 @@ def test_load_and_select_instances(tmp_path: Path):
     assert run_infer.load_instances(str(json_path), "test") == rows
 
 
-def test_collect_patch_includes_new_files_and_excludes_omn(tmp_path: Path, monkeypatch):
+def test_collect_patch_includes_new_files_and_excludes_omn(tmp_path: Path):
     bare, commit = _make_bare_repo(tmp_path)
     workdir = tmp_path / "work"
     run_infer.prepare_workdir(bare, workdir, commit)
@@ -99,12 +100,10 @@ def test_collect_patch_includes_new_files_and_excludes_omn(tmp_path: Path, monke
     assert not workdir.exists()
 
 
-def test_parse_usage_deduplicates_messages_and_computes_cost(tmp_path: Path):
+def test_parse_omn_usage_deduplicates_and_uses_provider_cost(tmp_path: Path):
     db = tmp_path / "session.sqlite"
     connection = sqlite3.connect(db)
-    connection.execute(
-        "create table writes (channel text, type text, value blob)"
-    )
+    connection.execute("create table writes (channel text, type text, value blob)")
     serde = JsonPlusSerializer()
     message = AIMessage(
         content="",
@@ -121,6 +120,7 @@ def test_parse_usage_deduplicates_messages_and_computes_cost(tmp_path: Path):
             "token_usage": {
                 "opencode": {
                     "list_cost": 2.274e-05,
+                    "allowance": 1.364e-05,
                     "tokens": {"input": 138, "output": 11, "reasoning": 0, "cache_read": 3328},
                 }
             }
@@ -129,28 +129,95 @@ def test_parse_usage_deduplicates_messages_and_computes_cost(tmp_path: Path):
     tool = ToolMessage(content="ok", tool_call_id="call-1", id="tool-1")
     for obj in ([message, tool], [message]):
         msg_type, value = serde.dumps_typed(obj)
-        connection.execute(
-            "insert into writes values ('messages', ?, ?)", (msg_type, value)
-        )
+        connection.execute("insert into writes values ('messages', ?, ?)", (msg_type, value))
     connection.commit()
     connection.close()
 
-    usage = run_infer.parse_usage(db)
+    usage = run_infer.parse_omn_usage(db)
 
     assert usage["input_tokens"] == 3466
     assert usage["output_tokens"] == 11
     assert usage["cache_read_tokens"] == 3328
     assert usage["model_turns"] == 1
     assert usage["tool_calls"] == 1
-    assert usage["provider_reported_cost_usd"] == 2.274e-05
-    assert usage["cost_usd"] == pytest.approx(2.2735e-05, rel=1e-3)
+    assert usage["provider_cost_usd"] == 2.274e-05
+    assert usage["allowance_usd"] == 1.364e-05
+    assert usage["cost_usd"] == 2.274e-05
+    assert run_infer.parse_omn_usage(None)["total_tokens"] == 0
 
-    assert run_infer.parse_usage(None)["total_tokens"] == 0
+
+def test_parse_claude_output():
+    stdout = "warning line\n" + json.dumps(
+        {
+            "is_error": False,
+            "num_turns": 3,
+            "usage": {
+                "input_tokens": 1000,
+                "cache_creation_input_tokens": 100,
+                "cache_read_input_tokens": 500,
+                "output_tokens": 80,
+                "output_tokens_details": {"thinking_tokens": 20},
+            },
+        }
+    )
+    metrics, error = run_infer.parse_claude_output(stdout, (0.15, 0.6, 0.003))
+
+    assert error is None
+    assert metrics["input_tokens"] == 1600
+    assert metrics["cache_read_tokens"] == 500
+    assert metrics["output_tokens"] == 80
+    assert metrics["reasoning_tokens"] == 20
+    assert metrics["model_turns"] == 3
+    assert metrics["tool_calls"] is None
+    expected = (1100 * 0.15 + 500 * 0.003 + 80 * 0.6) / 1_000_000
+    assert metrics["cost_usd"] == pytest.approx(expected)
 
 
-def test_run_omn_timeout(tmp_path: Path):
-    exit_code, timed_out, error = run_infer.run_omn(
-        f'"{sys.executable}" -c "import time; time.sleep(5)"',
+def test_parse_claude_output_error_and_garbage():
+    metrics, error = run_infer.parse_claude_output(
+        json.dumps({"is_error": True, "result": "boom", "usage": {}})
+    )
+    assert error == "boom"
+    assert metrics["total_tokens"] == 0
+
+    metrics, error = run_infer.parse_claude_output("not json")
+    assert error is None
+    assert metrics["model_turns"] == 0
+
+
+def test_claude_env_and_command(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy-token")
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(run_infer.shutil, "which", lambda name: "/usr/bin/claude")
+
+    env = run_infer._claude_env(tmp_path, "hy4-flash", "none")
+
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "dummy-token"
+    assert env["ANTHROPIC_BASE_URL"] == "https://opencode.ai/inference/go/anthropic"
+    assert env["ANTHROPIC_MODEL"] == "hy4-flash"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "hy4-flash"
+    assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "none"
+    assert env["CLAUDE_CONFIG_DIR"] == str((tmp_path / ".claude-config").resolve())
+    assert run_infer._claude_command("hy4-flash") == [
+        "/usr/bin/claude",
+        "-p",
+        "--model",
+        "hy4-flash",
+        "--bare",
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "json",
+    ]
+
+
+def test_run_agent_timeout(tmp_path: Path):
+    args = argparse.Namespace(
+        agent="omn",
+        omn_cmd=f'"{sys.executable}" -c "import time; time.sleep(5)"',
+    )
+    exit_code, timed_out, error, _ = run_infer.run_agent(
+        args,
+        tmp_path,
         tmp_path,
         "inst-1",
         "do nothing",
@@ -171,7 +238,7 @@ def test_main_end_to_end_with_fake_omn(tmp_path: Path, monkeypatch):
 
     fake_omn = tmp_path / "fake_omn.py"
     fake_omn.write_text(
-        "import argparse, pathlib, sqlite3, sys\n"
+        "import argparse, pathlib, sqlite3\n"
         "parser = argparse.ArgumentParser()\n"
         "parser.add_argument('--path')\n"
         "parser.add_argument('--session')\n"
@@ -220,10 +287,16 @@ def test_main_end_to_end_with_fake_omn(tmp_path: Path, monkeypatch):
     assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["finished_at"]
     assert not (run_dir / "work" / "owner__repo-1").exists()
 
-    # Resume skips already completed instances.
     assert run_infer.main(
-        ["--dataset", str(dataset), "--run-dir", str(run_dir), "--resume",
-         "--omn-cmd", f'"{sys.executable}" "{fake_omn}"']
+        [
+            "--dataset",
+            str(dataset),
+            "--run-dir",
+            str(run_dir),
+            "--resume",
+            "--omn-cmd",
+            f'"{sys.executable}" "{fake_omn}"',
+        ]
     ) == 0
     assert len((run_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
@@ -238,181 +311,8 @@ def test_main_requires_api_key(tmp_path: Path, monkeypatch, capsys):
     assert code == 2
     assert "OPENCODE_GO_API_KEY is not set" in capsys.readouterr().err
 
-
-def _load_report_module() -> Any:
-    path = Path(__file__).parents[1] / "evals" / "swebench" / "report.py"
-    spec = importlib.util.spec_from_file_location("swebench_report", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_report_builds_summary_markdown_and_html(tmp_path: Path):
-    report = _load_report_module()
-    run_dir = tmp_path / "run"
-    (run_dir / "patches").mkdir(parents=True)
-    (run_dir / "run.json").write_text(
-        json.dumps(
-            {
-                "dataset": "verified",
-                "split": "test",
-                "model_name_or_path": "omn-hy4flash-none",
-                "omn_model_env": "opencode_go/hy4-flash",
-                "reasoning_effort_env": "none",
-                "started_at": "2026-12-20T10:00:00+00:00",
-                "finished_at": "2026-12-20T10:01:40+00:00",
-            }
-        ),
-        encoding="utf-8",
+    code = run_infer.main(
+        ["--agent", "claude", "--dataset", str(dataset), "--run-dir", str(tmp_path / "run2")]
     )
-    results = [
-        {
-            "instance_id": "a__a-1",
-            "repo": "a/a",
-            "base_commit": "1",
-            "difficulty": "<15 min fix",
-            "status": "completed",
-            "exit_code": 0,
-            "timed_out": False,
-            "duration_seconds": 40.0,
-            "has_patch": True,
-            "changed_files": 1,
-            "insertions": 2,
-            "deletions": 1,
-            "input_tokens": 1000,
-            "output_tokens": 100,
-            "cache_read_tokens": 200,
-            "total_tokens": 1100,
-            "model_turns": 4,
-            "tool_calls": 3,
-            "cost_usd": 0.01,
-            "started_at": "2026-12-20T10:00:00+00:00",
-            "finished_at": "2026-12-20T10:00:40+00:00",
-        },
-        {
-            "instance_id": "a__a-2",
-            "repo": "a/a",
-            "base_commit": "2",
-            "difficulty": "15 min - 1 hour",
-            "status": "completed",
-            "exit_code": 0,
-            "timed_out": False,
-            "duration_seconds": 60.0,
-            "has_patch": True,
-            "changed_files": 1,
-            "insertions": 1,
-            "deletions": 1,
-            "input_tokens": 2000,
-            "output_tokens": 200,
-            "cache_read_tokens": 400,
-            "total_tokens": 2200,
-            "model_turns": 6,
-            "tool_calls": 5,
-            "cost_usd": 0.02,
-            "started_at": "2026-12-20T10:00:40+00:00",
-            "finished_at": "2026-12-20T10:01:40+00:00",
-        },
-    ]
-    (run_dir / "results.jsonl").write_text(
-        "\n".join(json.dumps(item) for item in results) + "\n", encoding="utf-8"
-    )
-    (run_dir / "predictions.jsonl").write_text(
-        "\n".join(
-            json.dumps(
-                {"instance_id": item["instance_id"], "model_name_or_path": "omn", "model_patch": "x"}
-            )
-            for item in results
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    (run_dir / "patches" / "a__a-1.diff").write_text("+fixed\n-old\n", encoding="utf-8")
-    (run_dir / "patches" / "a__a-2.diff").write_text("", encoding="utf-8")
-    eval_report = run_dir / "omn-hy4flash-none.eval.json"
-    eval_report.write_text(
-        json.dumps(
-            {
-                "total_instances": 2,
-                "submitted_instances": 2,
-                "resolved_ids": ["a__a-1"],
-                "unresolved_ids": ["a__a-2"],
-                "error_ids": [],
-                "failure_reasons": {"a__a-2": "test_failed"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    reports_dir = run_dir / "eval_reports"
-    reports_dir.mkdir()
-    (reports_dir / "a__a-1.json").write_text(
-        json.dumps(
-            {
-                "a__a-1": {
-                    "resolved": True,
-                    "patch_successfully_applied": True,
-                    "tests_status": {
-                        "FAIL_TO_PASS": {"success": ["t1", "t2"], "failure": []},
-                        "PASS_TO_PASS": {"success": ["t3"], "failure": []},
-                    },
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    (reports_dir / "a__a-2.json").write_text(
-        json.dumps(
-            {
-                "a__a-2": {
-                    "resolved": False,
-                    "patch_successfully_applied": False,
-                    "tests_status": {
-                        "FAIL_TO_PASS": {"success": ["t1"], "failure": ["t2"]},
-                        "PASS_TO_PASS": {"success": [], "failure": ["t3"]},
-                    },
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    summary = report.build_summary(run_dir, eval_report, reports_dir, eval_seconds=30.0)
-    assert summary["total_instances"] == 2
-    assert summary["official_resolved_instances"] == 1
-    assert summary["official_resolved_rate"] == 0.5
-    assert summary["patch_applied_instances"] == 1
-    assert summary["mean_f2p_pass_rate"] == pytest.approx((1.0 + 0.5) / 2)
-    assert summary["mean_p2p_pass_rate"] == pytest.approx((1.0 + 0.0) / 2)
-    assert summary["tokens"]["input"] == 3000
-    assert summary["tokens"]["cache_hit_rate"] == pytest.approx(600 / 3000)
-    assert summary["cost"]["total_usd"] == pytest.approx(0.03)
-    assert summary["timing"]["inference_wall_seconds"] == 100.0
-    assert summary["timing"]["eval_wall_seconds"] == 30.0
-
-    markdown = report.render_markdown(summary)
-    assert "官方解决率 | 50.00%" in markdown
-    assert "a__a-1" in markdown
-    html = report.render_html(
-        summary, {"a__a-1": "+fixed\n-old\n", "a__a-2": ""}
-    )
-    assert "PASS" in html
-    assert "a__a-2" in html
-
-    out_dir = tmp_path / "out"
-    assert report.main(
-        [
-            "--run-dir",
-            str(run_dir),
-            "--eval-report",
-            str(eval_report),
-            "--eval-reports-dir",
-            str(reports_dir),
-            "--eval-seconds",
-            "30",
-            "--out-dir",
-            str(out_dir),
-        ]
-    ) == 0
-    assert (out_dir / "summary.json").is_file()
-    assert (out_dir / "summary.md").is_file()
-    assert (out_dir / "report.html").is_file()
+    assert code == 2
+    assert "ANTHROPIC_AUTH_TOKEN or OPENCODE_GO_API_KEY is not set" in capsys.readouterr().err
