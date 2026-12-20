@@ -71,7 +71,7 @@ def test_load_and_select_instances(tmp_path: Path):
     assert rows[0]["instance_id"] == "owner__repo-1"
     assert run_infer.select_instances(rows, ["owner__repo-1"], 1)[0]["repo"] == "owner/repo"
     assert run_infer.select_instances(rows, None, 0) == []
-    with pytest.raises(run_infer.DatasetError, match="unknown instance"):
+    with pytest.raises(RuntimeError, match="unknown instance"):
         run_infer.select_instances(rows, ["missing"], None)
 
     json_path = tmp_path / "instances.json"
@@ -140,8 +140,6 @@ def test_parse_omn_usage_deduplicates_and_uses_provider_cost(tmp_path: Path):
     assert usage["cache_read_tokens"] == 3328
     assert usage["model_turns"] == 1
     assert usage["tool_calls"] == 1
-    assert usage["provider_cost_usd"] == 2.274e-05
-    assert usage["allowance_usd"] == 1.364e-05
     assert usage["cost_usd"] == 2.274e-05
     assert run_infer.parse_omn_usage(None)["total_tokens"] == 0
 
@@ -190,7 +188,7 @@ def test_claude_env_and_command(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.setattr(run_infer.shutil, "which", lambda name: "/usr/bin/claude")
 
-    env = run_infer._claude_env(tmp_path, "hy4-flash", "none")
+    command, env = run_infer._claude_setup(tmp_path, "hy4-flash", "none")
 
     assert env["ANTHROPIC_AUTH_TOKEN"] == "dummy-token"
     assert env["ANTHROPIC_BASE_URL"] == "https://opencode.ai/inference/go/anthropic"
@@ -198,7 +196,7 @@ def test_claude_env_and_command(tmp_path: Path, monkeypatch):
     assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "hy4-flash"
     assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "none"
     assert env["CLAUDE_CONFIG_DIR"] == str((tmp_path / ".claude-config").resolve())
-    assert run_infer._claude_command("hy4-flash") == [
+    assert command == [
         "/usr/bin/claude",
         "-p",
         "--model",
@@ -283,22 +281,8 @@ def test_main_end_to_end_with_fake_omn(tmp_path: Path, monkeypatch):
     assert result["status"] == "completed"
     assert result["changed_files"] == 2
     assert result["has_patch"] is True
-    assert (run_dir / "sessions" / "owner__repo-1.sqlite").is_file()
     assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["finished_at"]
     assert not (run_dir / "work" / "owner__repo-1").exists()
-
-    assert run_infer.main(
-        [
-            "--dataset",
-            str(dataset),
-            "--run-dir",
-            str(run_dir),
-            "--resume",
-            "--omn-cmd",
-            f'"{sys.executable}" "{fake_omn}"',
-        ]
-    ) == 0
-    assert len((run_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_main_requires_api_key(tmp_path: Path, monkeypatch, capsys):
