@@ -1,0 +1,27 @@
+{
+  "dataset": "verified",
+  "split": "test",
+  "instance_ids": [
+    "psf__requests-1142",
+    "psf__requests-1766",
+    "psf__requests-1921",
+    "psf__requests-2317",
+    "psf__requests-2931"
+  ],
+  "repos": [
+    "psf/requests"
+  ],
+  "model_name_or_path": "omn-hy4flash-none",
+  "omn_cmd": "omn",
+  "omn_model_env": "opencode_go/hy4-flash",
+  "reasoning_effort_env": "none",
+  "recursion_limit_env": "",
+  "timeout_seconds": 1800.0,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.07,
+    "output": 0.281,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-20T13:55:28.831605+00:00",
+  "finished_at": "2026-12-20T14:02:39.262562+00:00"
+}
