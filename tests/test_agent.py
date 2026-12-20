@@ -84,7 +84,15 @@ def test_build_model_uses_settings_model_and_optional_timeout():
 
     assert model.model == "opencode_go/custom-model"
     assert model.request_timeout == 12.5
+    assert "extra_body" not in model.model_kwargs
     assert build_model("dummy", "session-a").request_timeout is None
+
+    with_effort = build_model(
+        "dummy",
+        "session-a",
+        Settings(model="opencode_go/hy4-flash", reasoning_effort="none"),
+    )
+    assert with_effort.model_kwargs["extra_body"] == {"reasoning_effort": "none"}
 
 
 def test_litellm_harness_profile_overrides_execute_description(

@@ -132,6 +132,9 @@ def build_model(
     model_kwargs = {}
     if session:
         model_kwargs["litellm_session_id"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
+    if settings.reasoning_effort is not None:
+        # LiteLLM 的 opencode_go 路由未声明 reasoning_effort，走 extra_body 透传。
+        model_kwargs["extra_body"] = {"reasoning_effort": settings.reasoning_effort}
     kwargs: dict[str, Any] = {
         "model": settings.model,
         "api_key": api_key,

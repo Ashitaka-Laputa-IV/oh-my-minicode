@@ -14,6 +14,7 @@ ENV_MODEL = "OMN_MODEL"
 ENV_API_KEY_ENV = "OMN_API_KEY_ENV"
 ENV_REQUEST_TIMEOUT = "OMN_REQUEST_TIMEOUT"
 ENV_RECURSION_LIMIT = "OMN_RECURSION_LIMIT"
+ENV_REASONING_EFFORT = "OMN_REASONING_EFFORT"
 
 
 class ConfigError(ValueError):
@@ -28,6 +29,7 @@ class Settings:
     api_key_env: str = DEFAULT_API_KEY_ENV
     request_timeout: float | None = None
     recursion_limit: int = DEFAULT_RECURSION_LIMIT
+    reasoning_effort: str | None = None
 
 
 def _positive_number(name: str, raw: str) -> float:
@@ -80,9 +82,16 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         else _positive_int(ENV_RECURSION_LIMIT, raw_limit)
     )
 
+    reasoning_effort = source.get(ENV_REASONING_EFFORT)
+    if reasoning_effort is not None:
+        reasoning_effort = reasoning_effort.strip()
+        if not reasoning_effort:
+            raise ConfigError(f"{ENV_REASONING_EFFORT} must not be empty")
+
     return Settings(
         model=model,
         api_key_env=api_key_env,
         request_timeout=request_timeout,
         recursion_limit=recursion_limit,
+        reasoning_effort=reasoning_effort,
     )

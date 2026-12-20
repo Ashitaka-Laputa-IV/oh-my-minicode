@@ -19,6 +19,7 @@ from oh_my_minicode.config import (
     DEFAULT_RECURSION_LIMIT,
     ENV_API_KEY_ENV,
     ENV_MODEL,
+    ENV_REASONING_EFFORT,
     ENV_RECURSION_LIMIT,
     ENV_REQUEST_TIMEOUT,
     Settings,
@@ -39,6 +40,7 @@ def _install_stubs(
         ENV_API_KEY_ENV,
         ENV_REQUEST_TIMEOUT,
         ENV_RECURSION_LIMIT,
+        ENV_REASONING_EFFORT,
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
@@ -223,6 +225,7 @@ def test_settings_override_model_timeout_and_recursion(
     monkeypatch.setenv(ENV_MODEL, "opencode_go/custom-model")
     monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "12.5")
     monkeypatch.setenv(ENV_RECURSION_LIMIT, "250")
+    monkeypatch.setenv(ENV_REASONING_EFFORT, "none")
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -232,6 +235,7 @@ def test_settings_override_model_timeout_and_recursion(
         api_key_env=DEFAULT_API_KEY_ENV,
         request_timeout=12.5,
         recursion_limit=250,
+        reasoning_effort="none",
     )
     assert recorded["config"]["recursion_limit"] == 250
 
