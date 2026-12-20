@@ -1,0 +1,35 @@
+diff --git a/requests/auth.py b/requests/auth.py
+index a3de123d..48416e5f 100644
+--- a/requests/auth.py
++++ b/requests/auth.py
+@@ -144,7 +144,7 @@ class HTTPDigestAuth(AuthBase):
+         if entdig:
+             base += ', digest="%s"' % entdig
+         if qop:
+-            base += ', qop=auth, nc=%s, cnonce="%s"' % (ncvalue, cnonce)
++            base += ', qop="auth", nc=%s, cnonce="%s"' % (ncvalue, cnonce)
+ 
+         return 'Digest %s' % (base)
+ 
+diff --git a/test_requests.py b/test_requests.py
+index 3b673956..dfe2eb90 100755
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -261,6 +261,17 @@ class RequestsTestCase(unittest.TestCase):
+         r = s.get(url)
+         assert r.status_code == 401
+ 
++    def test_DIGEST_AUTH_QUOTED_QOP(self):
++        auth = HTTPDigestAuth('user', 'pass')
++        auth.chal = {
++            'realm': 'realm',
++            'nonce': 'nonce',
++            'qop': 'auth',
++        }
++
++        header = auth.build_digest_header('GET', 'http://example.com/')
++        assert 'qop="auth"' in header
++
+     def test_DIGEST_HTTP_200_OK_GET(self):
+ 
+         auth = HTTPDigestAuth('user', 'pass')

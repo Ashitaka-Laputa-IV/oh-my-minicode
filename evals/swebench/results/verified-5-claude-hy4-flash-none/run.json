@@ -1,0 +1,30 @@
+{
+  "agent": "claude",
+  "dataset": "verified",
+  "split": "test",
+  "instance_ids": [
+    "psf__requests-1142",
+    "psf__requests-1766",
+    "psf__requests-1921",
+    "psf__requests-2317",
+    "psf__requests-2931"
+  ],
+  "repos": [
+    "psf/requests"
+  ],
+  "model_name_or_path": "claude-code-hy4flash-none",
+  "omn_cmd": null,
+  "omn_model_env": "",
+  "reasoning_effort_env": "",
+  "recursion_limit_env": "",
+  "claude_model": "hy4-flash",
+  "claude_effort": "none",
+  "timeout_seconds": 1800.0,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.07,
+    "output": 0.281,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-20T14:46:48.090235+00:00",
+  "finished_at": "2026-12-20T14:59:02.814227+00:00"
+}
