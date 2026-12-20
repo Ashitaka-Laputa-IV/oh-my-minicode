@@ -227,7 +227,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
     cost = summary["cost"]
     resolved_rate = summary["official_resolved_rate"]
     lines = [
-        "# SWE-bench 5 题试跑结果",
+        "# SWE-bench 试跑结果",
         "",
         "## 运行信息",
         "",
@@ -268,7 +268,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"| 总 tokens | {_fmt_int(tokens['total'])} |",
         f"| 缓存命中率 | {_fmt(tokens['cache_hit_rate'] * 100 if tokens['cache_hit_rate'] is not None else None)}% |",
         f"| 模型轮数 / 工具调用 | {tokens['model_turns']} / {tokens['tool_calls']} |",
-        f"| 总费用（按 OpenCode Go Hy4 flash 价格） | ${cost['total_usd']:.4f} |",
+        f"| 总费用（OpenCode Go 计费 / token 价格） | ${cost['total_usd']:.4f} |",
         f"| 平均每题费用 | ${cost['mean_per_instance_usd']:.4f} |",
         (
             "| 每个 resolved 题费用 | "
