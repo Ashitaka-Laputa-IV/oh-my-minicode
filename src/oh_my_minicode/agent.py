@@ -36,6 +36,7 @@ from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.middleware import ShellPolicyMiddleware
+from oh_my_minicode.policy import check_command
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -523,38 +524,49 @@ def _decisions_for(
             args = {}
 
         display_name = escape(_sanitize_display(name))
-        if show_actions and decide is not None:
-            console.print(
-                f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                f"[yellow]需要批准：[/][bold]{display_name}[/]"
-            )
-            for line in _format_action(name, args, redactions):
+        policy_reason = None
+        if name == "execute":
+            command = args.get("command")
+            if isinstance(command, str):
+                policy_reason = check_command(command, Path("."))
+
+        if policy_reason is not None:
+            approved = False
+            console.print(f"[red]rejected (policy)[/]: {display_name}")
+            decision = {"type": "reject", "message": policy_reason}
+        else:
+            if show_actions and decide is not None:
                 console.print(
-                    _sanitize_display(line), style="dim", markup=False
+                    f"[bold yellow]\\[{index}/{len(actions)}][/] "
+                    f"[yellow]需要批准：[/][bold]{display_name}[/]"
+                )
+                for line in _format_action(name, args, redactions):
+                    console.print(
+                        _sanitize_display(line), style="dim", markup=False
+                    )
+
+            approved = False if decide is None else decide(action)
+            if not isinstance(approved, bool):
+                raise InvalidApprovalRequestError(
+                    "approver returned a non-boolean decision"
                 )
 
-        approved = False if decide is None else decide(action)
-        if not isinstance(approved, bool):
-            raise InvalidApprovalRequestError(
-                "approver returned a non-boolean decision"
-            )
+            if decide is None:
+                console.print(
+                    f"[red]rejected (non-interactive)[/]: {display_name}"
+                )
+            else:
+                color = "green" if approved else "red"
+                word = "approved" if approved else "rejected"
+                console.print(f"[{color}]{word}[/]: {display_name}")
 
-        if decide is None:
-            console.print(
-                f"[red]rejected (non-interactive)[/]: {display_name}"
-            )
-        else:
-            color = "green" if approved else "red"
-            word = "approved" if approved else "rejected"
-            console.print(f"[{color}]{word}[/]: {display_name}")
-
-        decision = {"type": "approve" if approved else "reject"}
-        if decide is None:
-            decision["message"] = (
-                "Rejected automatically because this session is not "
-                "interactive and --yes was not passed. The tool was not "
-                "executed. Do not retry unless the user asks."
-            )
+            decision = {"type": "approve" if approved else "reject"}
+            if decide is None:
+                decision["message"] = (
+                    "Rejected automatically because this session is not "
+                    "interactive and --yes was not passed. The tool was not "
+                    "executed. Do not retry unless the user asks."
+                )
         decisions.append(decision)
 
     for action, review, decision in zip(actions, configs, decisions):
