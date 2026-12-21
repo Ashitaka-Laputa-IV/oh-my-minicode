@@ -175,6 +175,11 @@ from oh_my_minicode.policy import check_command
         "rm file.txt",
         "env FOO=bar python -c \"print('ok')\"",
         "echo $HOME",
+        "python -c \"print(1)\"; rm -rf /",
+        "python -c \"print(1)\" && rm -rf /",
+        "python -c \"print(1)\" | rm -rf /",
+        "echo 'x; rm -rf /'",
+        "python -c \"$(rm -rf /)\"",
     ],
 )
 def test_denied(command: str, tmp_path: Path):
@@ -209,6 +214,10 @@ def test_denied(command: str, tmp_path: Path):
         "echo \"rm -rf /\"",
         "pytest -k shutdown",
         "python -c \"print('ok')\"",
+        "python -c \"print('a; b && c | d')\"",
+        "python --version && python -c \"import fastapi; print('ok')\"",
+        "python -c \"print(\\\"a; b\\\")\"",
+        "git commit -m \"fix: a; b\"",
     ],
 )
 def test_allowed(command: str, tmp_path: Path):

@@ -66,7 +66,7 @@ _PUSH_VALUE_OPTIONS = frozenset(
 _DISCARD_TARGETS = frozenset(
     {".", "./", "*", "**", "./*", "./**", ":", ":/", ":(top)", ":/**"}
 )
-_SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;]")
+
 _PATH_RULES = (
     re.compile(r"(?<![\w.-])\.env(?![.\w-])", re.IGNORECASE),
     re.compile(
@@ -100,7 +100,42 @@ def _has_dangerous_syntax(command: str) -> bool:
 
 
 def _segments(command: str) -> list[str]:
-    return [part.strip() for part in _SEGMENT_SPLIT.split(command) if part.strip()]
+    """按未在双引号内的 &&、||、|、; 切分 shell 命令。"""
+    segments: list[str] = []
+    chars: list[str] = []
+    in_double_quote = False
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if in_double_quote:
+            chars.append(char)
+            if char == "\\" and index + 1 < len(command):
+                chars.append(command[index + 1])
+                index += 2
+                continue
+            if char == '"':
+                in_double_quote = False
+            index += 1
+            continue
+        if char == '"':
+            in_double_quote = True
+            chars.append(char)
+            index += 1
+            continue
+        if command.startswith("&&", index) or command.startswith("||", index):
+            segments.append("".join(chars))
+            chars = []
+            index += 2
+            continue
+        if char in "|;":
+            segments.append("".join(chars))
+            chars = []
+            index += 1
+            continue
+        chars.append(char)
+        index += 1
+    segments.append("".join(chars))
+    return [part.strip() for part in segments if part.strip()]
 
 
 def _allowed(command: str) -> bool:
