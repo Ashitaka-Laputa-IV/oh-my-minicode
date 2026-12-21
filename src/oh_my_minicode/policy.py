@@ -104,20 +104,47 @@ def _segments(command: str) -> list[str]:
     segments: list[str] = []
     chars: list[str] = []
     in_double_quote = False
+    ambiguous_quote = False
     index = 0
     while index < len(command):
         char = command[index]
         if in_double_quote:
+            if ambiguous_quote and (
+                command.startswith("&&", index) or command.startswith("||", index)
+            ):
+                segments.append("".join(chars))
+                chars = []
+                in_double_quote = False
+                ambiguous_quote = False
+                index += 2
+                continue
+            if ambiguous_quote and char == "|":
+                segments.append("".join(chars))
+                chars = []
+                in_double_quote = False
+                ambiguous_quote = False
+                index += 1
+                continue
             chars.append(char)
             if char == "\\" and index + 1 < len(command):
+                if command[index + 1] == '"':
+                    # cmd.exe 不把 \" 当转义，引号可能已闭合；
+                    # 之后按未加引号继续检查 &&、||、|。
+                    ambiguous_quote = True
                 chars.append(command[index + 1])
                 index += 2
                 continue
             if char == '"':
                 in_double_quote = False
+                ambiguous_quote = False
             index += 1
             continue
         if char == '"':
+            # POSIX 的 \" 与 cmd.exe 的 ^" 都不会打开引号。
+            if index > 0 and command[index - 1] in "\\^":
+                chars.append(char)
+                index += 1
+                continue
             in_double_quote = True
             chars.append(char)
             index += 1

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from oh_my_minicode.policy import check_command
+from oh_my_minicode.policy import _segments, check_command
 
 
 @pytest.mark.parametrize(
@@ -180,6 +180,12 @@ from oh_my_minicode.policy import check_command
         "python -c \"print(1)\" | rm -rf /",
         "echo 'x; rm -rf /'",
         "python -c \"$(rm -rf /)\"",
+        "python --version || rm -rf /",
+        "echo \\\"a; rm -rf / \\\"",
+        "echo ^\"a && rm -rf /^\"",
+        "echo \"a\\\" && rm -rf / \"",
+        "echo \\^\"a && rm -rf /",
+        "python -c \"print(\\\"a && b\\\")\"",
     ],
 )
 def test_denied(command: str, tmp_path: Path):
@@ -218,10 +224,83 @@ def test_denied(command: str, tmp_path: Path):
         "python --version && python -c \"import fastapi; print('ok')\"",
         "python -c \"print(\\\"a; b\\\")\"",
         "git commit -m \"fix: a; b\"",
+        "python --version || python -c \"print('ok')\"",
     ],
 )
 def test_allowed(command: str, tmp_path: Path):
     assert check_command(command, tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("", []),
+        ("   ", []),
+        ("echo ok", ["echo ok"]),
+        ("echo a && echo b", ["echo a", "echo b"]),
+        ("echo a || echo b", ["echo a", "echo b"]),
+        ("echo a | echo b", ["echo a", "echo b"]),
+        ("echo a ; echo b", ["echo a", "echo b"]),
+        ("echo a&&echo b", ["echo a", "echo b"]),
+        ("echo a ||| echo b", ["echo a", "echo b"]),
+        ("echo a;;  echo b;", ["echo a", "echo b"]),
+        ("; echo a ;", ["echo a"]),
+        ('echo "a; b && c | d"', ['echo "a; b && c | d"']),
+        ('echo "a" ; echo "b"', ['echo "a"', 'echo "b"']),
+        ('echo "a; b" && echo c', ['echo "a; b"', "echo c"]),
+        (r'echo "a\" ; b" ; echo c', [r'echo "a\" ; b"', "echo c"]),
+        (r'echo "a\\" ; b', [r'echo "a\\"', "b"]),
+        ('echo "a; b', ['echo "a; b']),
+        ('echo "a\\', ['echo "a\\']),
+        ("echo 'a; b'", ["echo 'a", "b'"]),
+        ('echo "a ||| b"', ['echo "a ||| b"']),
+        # 只有分隔符/空段
+        ("&&", []),
+        ("||", []),
+        ("|", []),
+        (";;;", []),
+        ("|||", []),
+        # 开头/结尾/连续分隔符
+        ("&& echo a", ["echo a"]),
+        ("|| echo a", ["echo a"]),
+        ("echo a &&", ["echo a"]),
+        ("echo a ||", ["echo a"]),
+        ("echo a;|", ["echo a"]),
+        ("echo a || | echo b", ["echo a", "echo b"]),
+        ("echo a &&& echo b", ["echo a", "& echo b"]),
+        # 单 &、重定向、空白不是 _segments 的分隔符
+        ("echo a & echo b", ["echo a & echo b"]),
+        ("echo a > out; echo b", ["echo a > out", "echo b"]),
+        ("  echo a  &&   echo b  ", ["echo a", "echo b"]),
+        ("echo   a", ["echo   a"]),
+        # 引号位置
+        ('""', ['""']),
+        ('"a" "b"', ['"a" "b"']),
+        ('a"b;c"d;e', ['a"b;c"d', "e"]),
+        ('echo "a; b" ; echo "c; d"', ['echo "a; b"', 'echo "c; d"']),
+        ('echo "a" ; echo "b', ['echo "a"', 'echo "b']),
+        ('"', ['"']),
+        ('echo "a" "b; c" | echo d', ['echo "a" "b; c"', "echo d"]),
+        ('echo ";"', ['echo ";"']),
+        (r'echo "a\; b" ; c', [r'echo "a\; b"', "c"]),
+        # 引号外反斜杠：POSIX 的 \" 和 cmd.exe 的 ^" 不打开引号
+        (r'echo \"a; echo b\"', [r'echo \"a', r'echo b\"']),
+        ('echo ^"a && echo b^"', ['echo ^"a', 'echo b^"']),
+        (r'echo \^"a && echo b', [r'echo \^"a', "echo b"]),
+        (r'echo \\"a; b"', [r'echo \\"a', 'b"']),
+        # 引号内 \" 在 cmd.exe 可能已闭合：只额外切 &&、||、|
+        (r'echo "a\" && echo b "', [r'echo "a\"', 'echo b "']),
+        (r'echo "a\" || echo b "', [r'echo "a\"', 'echo b "']),
+        (r'echo "a\" | echo b "', [r'echo "a\"', 'echo b "']),
+        (r'echo "a\" ; b " ; c', [r'echo "a\" ; b "', "c"]),
+        (r'echo "a\"b" ; c', [r'echo "a\"b"', "c"]),
+        # 其他
+        (r'echo a\; echo b', ["echo a\\", "echo b"]),
+        ('echo "你好; 世界"', ['echo "你好; 世界"']),
+    ],
+)
+def test_segments(command: str, expected: list[str]):
+    assert _segments(command) == expected
 
 
 def test_rm_is_not_allowlisted(tmp_path: Path):
