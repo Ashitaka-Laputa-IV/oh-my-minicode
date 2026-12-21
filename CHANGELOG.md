@@ -1,0 +1,22 @@
+# Changelog
+
+本项目的显著变更都记录在这里。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- 一次性任务、交互式 REPL 和 ACP server。
+- 工具审批、shell 命令策略与文件权限边界、MCP 工具、Skills 和上下文压缩。
+- 可选的 Tracekit 运行记录与签名导出。
+- `--version` 输出版本号。
+- 标签触发的发布流程，以及 `uvx`/`pipx` 安装 `omn --help` 冒烟检查。
+- 贡献指南、PR/issue 模板、Dependabot、pre-commit 配置。
+
+### Changed
+
+- 对齐文档与配置：修复 README 重复章节和会话文件名说明，`example.env` 改用实际的 `OMN_MODEL`/`OMN_API_KEY_ENV`，并增加一致性测试。
+- 补齐 `pyproject.toml` 的 license、URLs 和 classifiers 元数据。
