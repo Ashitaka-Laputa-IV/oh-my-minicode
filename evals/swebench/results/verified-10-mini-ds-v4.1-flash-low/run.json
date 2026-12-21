@@ -1,0 +1,29 @@
+{
+  "agent": "mini-swe-agent",
+  "mini_version": "3.1.0",
+  "dataset": "SWE-bench Verified local 10-task subset",
+  "split": "test",
+  "instance_ids": [
+    "mwaskom__seaborn-3069",
+    "mwaskom__seaborn-3187",
+    "pallets__flask-5014",
+    "pylint-dev__pylint-4970",
+    "pylint-dev__pylint-6386",
+    "pylint-dev__pylint-6903",
+    "pytest-dev__pytest-10051",
+    "pytest-dev__pytest-7324",
+    "pytest-dev__pytest-7432",
+    "pytest-dev__pytest-7571"
+  ],
+  "model_name_or_path": "mini-swe-agent-ds4.1-flash-low",
+  "model": "opencode_go/deepseek-v4.1-flash",
+  "reasoning_effort": "low",
+  "workers": 2,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.15,
+    "output": 0.6,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-21T16:52:17+00:00",
+  "finished_at": "2026-12-21T17:09:55+00:00"
+}
