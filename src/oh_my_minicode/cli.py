@@ -16,6 +16,7 @@ from rich.markup import escape
 from oh_my_minicode import __version__
 from oh_my_minicode.agent import (
     ApprovalAborted,
+    InterruptionRecoveryError,
     InvalidApprovalRequestError,
     _is_tty,
     _make_console,
@@ -244,12 +245,19 @@ def _repl(
         try:
             final = run_turn(task)
         except KeyboardInterrupt:
-            if _try_reset(reset, error):
-                error.print("[yellow]已中断，当前会话历史已清空。[/]")
-            else:
-                error.print("[yellow]已中断。[/]")
+            error.print("[yellow]已中断，历史已保留；输入新指令可转向。[/]")
             continue
-        except (ApprovalAborted, InvalidApprovalRequestError) as exc:
+        except ApprovalAborted as exc:
+            _print_error(error, str(exc))
+            error.print("[yellow]审批中止，历史已保留；输入新指令可转向。[/]")
+            continue
+        except InterruptionRecoveryError as exc:
+            reset_ok = _try_reset(reset, error)
+            _print_error(error, str(exc))
+            if reset_ok:
+                error.print("[yellow]中断状态无法恢复，当前会话历史已重置。[/]")
+            continue
+        except InvalidApprovalRequestError as exc:
             reset_ok = _try_reset(reset, error)
             _print_error(error, str(exc))
             if reset_ok:

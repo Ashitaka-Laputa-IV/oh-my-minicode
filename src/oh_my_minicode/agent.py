@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -5,6 +6,7 @@ import platform
 import re
 import sys
 import textwrap
+import time
 import unicodedata
 import uuid
 from collections.abc import Callable, Generator, Sequence
@@ -114,6 +116,43 @@ class InvalidApprovalRequestError(RuntimeError):
     pass
 
 
+class InterruptionRecoveryError(RuntimeError):
+    pass
+
+
+def _is_transient_model_error(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return status in {408, 429} or 500 <= status <= 599
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
+class RetryChatLiteLLM(ChatLiteLLM):
+    """只重试瞬态 provider 错误，不在响应解析层重复模型调用。"""
+
+    def completion_with_retry(self, run_manager: Any = None, **kwargs: Any) -> Any:
+        for attempt in range(3):
+            try:
+                return self.client.completion(**kwargs)
+            except Exception as exc:
+                if attempt == 2 or not _is_transient_model_error(exc):
+                    raise
+                time.sleep(2**attempt)
+
+    async def acompletion_with_retry(
+        self, run_manager: Any = None, **kwargs: Any
+    ) -> Any:
+        for attempt in range(3):
+            try:
+                return await self.client.acompletion(**kwargs)
+            except Exception as exc:
+                if attempt == 2 or not _is_transient_model_error(exc):
+                    raise
+                await asyncio.sleep(2**attempt)
+
+
 def _approval_gate(
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
@@ -137,10 +176,11 @@ def build_model(
         "model": settings.model,
         "api_key": api_key,
         "model_kwargs": model_kwargs,
+        "max_retries": 0,
     }
     if settings.request_timeout is not None:
         kwargs["request_timeout"] = settings.request_timeout
-    return ChatLiteLLM(**kwargs)
+    return RetryChatLiteLLM(**kwargs)
 
 
 def shell_env() -> dict[str, str]:
@@ -641,6 +681,25 @@ def _resume_command(
     return Command(resume=resume)
 
 
+INTERRUPTION_MESSAGE = (
+    "The user interrupted the previous turn. Cancel its unfinished work. "
+    "Use the preserved conversation and follow the user's next message; "
+    "do not resume the interrupted work unless explicitly asked."
+)
+
+
+def _record_interruption(agent: Any, config: dict[str, Any]) -> None:
+    try:
+        agent.update_state(
+            config,
+            {"messages": [{"role": "user", "content": INTERRUPTION_MESSAGE}]},
+        )
+    except Exception as exc:
+        raise InterruptionRecoveryError(
+            f"cannot preserve the interrupted turn: {exc}"
+        ) from exc
+
+
 def run(
     agent: Any,
     task: str,
@@ -663,17 +722,21 @@ def run(
         "skills_metadata": None,
     }
 
-    while True:
-        pending, final = _stream_once(
-            agent, request, config, redactions, final, console
-        )
-        if not pending:
-            break
+    try:
+        while True:
+            pending, final = _stream_once(
+                agent, request, config, redactions, final, console
+            )
+            if not pending:
+                break
 
-        resume = _build_resume(
-            pending, decide, show_actions, redactions, approval_console
-        )
-        request = _resume_command(pending, resume)
+            resume = _build_resume(
+                pending, decide, show_actions, redactions, approval_console
+            )
+            request = _resume_command(pending, resume)
+    except (KeyboardInterrupt, ApprovalAborted):
+        _record_interruption(agent, config)
+        raise
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")

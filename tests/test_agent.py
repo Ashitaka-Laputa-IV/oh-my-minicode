@@ -17,6 +17,9 @@ from langchain_litellm import ChatLiteLLM
 
 from oh_my_minicode.agent import (
     EXECUTE_DESCRIPTION,
+    INTERRUPTION_MESSAGE,
+    ApprovalAborted,
+    InterruptionRecoveryError,
     NoFinalAnswerError,
     build_agent,
     build_backend,
@@ -24,6 +27,7 @@ from oh_my_minicode.agent import (
     build_memory,
     build_model,
     ensure_omn_dir,
+    run,
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
@@ -641,6 +645,81 @@ def test_progress_redacts_secrets(tmp_path: Path):
 
     assert secret not in out.getvalue()
     assert "[redacted]" in out.getvalue()
+
+
+def test_interrupt_preserves_history_usage_and_accepts_steering(tmp_path: Path):
+    billed = AIMessage(
+        content="one",
+        usage_metadata={"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
+        response_metadata={"response_cost": 0.01},
+    )
+
+    class InterruptSecondCall(FakeModel):
+        def _generate(self, messages: list[Any], **kwargs: Any) -> ChatResult:
+            if self.index == 1:
+                object.__setattr__(self, "index", self.index + 1)
+                raise KeyboardInterrupt
+            return super()._generate(messages, **kwargs)
+
+    config = {"configurable": {"thread_id": "s"}}
+    model = InterruptSecondCall(responses=[billed, _final("after")])
+    with build_checkpointer(tmp_path, "s") as saver:
+        agent = build_agent(model, tmp_path, checkpointer=saver)
+        assert run(agent, "first", config) == "one"
+        with pytest.raises(KeyboardInterrupt):
+            run(agent, "interrupted", config)
+        assert run(agent, "steer", config) == "after"
+        messages = agent.get_state(config).values["messages"]
+
+    billed_messages = [message for message in messages if message.content == "one"]
+    assert billed_messages[0].usage_metadata["total_tokens"] == 3
+    assert billed_messages[0].response_metadata["response_cost"] == 0.01
+    contents = [getattr(message, "content", "") for message in messages]
+    assert contents.count(INTERRUPTION_MESSAGE) == 1
+    assert contents[-2:] == ["steer", "after"]
+    steered_messages = model.seen_messages[-1]
+    assert any(getattr(message, "content", "") == "one" for message in steered_messages)
+    assert any(getattr(message, "content", "") == INTERRUPTION_MESSAGE for message in steered_messages)
+
+
+def test_interrupted_approval_is_cancelled_without_losing_history(tmp_path: Path):
+    config = {"configurable": {"thread_id": "s"}}
+    model = FakeModel(
+        responses=[
+            _tool_call("execute", {"command": "echo hi"}, "c1"),
+            _final("after"),
+        ]
+    )
+
+    def abort(_action: Any) -> bool:
+        raise ApprovalAborted("approval aborted")
+
+    with build_checkpointer(tmp_path, "s") as saver:
+        agent = build_agent(model, tmp_path, checkpointer=saver)
+        with pytest.raises(ApprovalAborted, match="approval aborted"):
+            run(agent, "first", config, decide=abort)
+        assert run(agent, "steer", config) == "after"
+        messages = agent.get_state(config).values["messages"]
+
+    contents = [getattr(message, "content", "") for message in messages]
+    assert INTERRUPTION_MESSAGE in contents
+    assert any("did not complete" in content for content in contents)
+    steered_messages = model.seen_messages[-1]
+    assert any(getattr(message, "content", "") == "first" for message in steered_messages)
+    assert any(getattr(message, "content", "") == "steer" for message in steered_messages)
+
+
+def test_interruption_recovery_failure_is_reported():
+    class FakeAgent:
+        def stream(self, *args: Any, **kwargs: Any):
+            raise KeyboardInterrupt
+            yield
+
+        def update_state(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("checkpoint locked")
+
+    with pytest.raises(InterruptionRecoveryError, match="checkpoint locked"):
+        run(FakeAgent(), "task", {"configurable": {"thread_id": "s"}})
 
 
 def test_session_history_resumes_across_checkpointer_openings(tmp_path: Path):
