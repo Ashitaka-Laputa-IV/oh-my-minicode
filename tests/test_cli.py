@@ -594,7 +594,17 @@ def test_tty_decider_accepts_yes(
     assert "批准执行？[y/N]" in captured.err
 
 
-@pytest.mark.parametrize("answer", ["\n", "n\n", "no\n", "all\n", "是\n"])
+def test_tty_decider_rejects_with_reason(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(" N: 请先给出方案，不要修改文件 \n"))
+    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    assert decider is not None
+
+    assert decider({"name": "execute", "args": {}}) == "请先给出方案，不要修改文件"
+
+
+@pytest.mark.parametrize(
+    "answer", ["\n", "n\n", "no\n", "n:\n", "N:  \n", "all\n", "是\n"]
+)
 def test_tty_decider_rejects_other_answers(
     answer: str,
     monkeypatch: pytest.MonkeyPatch,
