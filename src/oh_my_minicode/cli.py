@@ -175,16 +175,19 @@ def _make_decider(
     auto_approve: bool,
     interactive: bool,
     console: Console,
-) -> Callable[[dict[str, Any]], bool] | None:
+) -> Callable[[dict[str, Any]], bool | str] | None:
     if auto_approve:
         return lambda _action: True
     if not interactive:
         return None
 
-    def decide(_action: dict[str, Any]) -> bool:
+    def decide(_action: dict[str, Any]) -> bool | str:
         try:
             console.print(
-                "批准执行？[y/N] ", end="", markup=False, highlight=False
+                "批准执行？[y/N]（可输入 n: 原因拒绝） ",
+                end="",
+                markup=False,
+                highlight=False,
             )
             answer = sys.stdin.readline()
         except KeyboardInterrupt as exc:
@@ -193,7 +196,11 @@ def _make_decider(
             raise ApprovalAborted(f"cannot read approval: {exc}") from exc
         if answer == "":
             raise ApprovalAborted("approval aborted")
-        return answer.strip().casefold() in {"y", "yes"}
+        answer = answer.strip()
+        prefix, separator, reason = answer.partition(":")
+        if separator and prefix.strip().casefold() == "n":
+            return reason.strip() or False
+        return answer.casefold() in {"y", "yes"}
 
     return decide
 
