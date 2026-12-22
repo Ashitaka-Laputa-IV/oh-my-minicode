@@ -114,6 +114,10 @@ class InvalidApprovalRequestError(RuntimeError):
     pass
 
 
+class InterruptionRecoveryError(RuntimeError):
+    pass
+
+
 def _approval_gate(
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
@@ -137,6 +141,7 @@ def build_model(
         "model": settings.model,
         "api_key": api_key,
         "model_kwargs": model_kwargs,
+        "max_retries": 3,
     }
     if settings.request_timeout is not None:
         kwargs["request_timeout"] = settings.request_timeout
@@ -641,6 +646,25 @@ def _resume_command(
     return Command(resume=resume)
 
 
+INTERRUPTION_MESSAGE = (
+    "The user interrupted the previous turn. Cancel its unfinished work. "
+    "Use the preserved conversation and follow the user's next message; "
+    "do not resume the interrupted work unless explicitly asked."
+)
+
+
+def _record_interruption(agent: Any, config: dict[str, Any]) -> None:
+    try:
+        agent.update_state(
+            config,
+            {"messages": [{"role": "user", "content": INTERRUPTION_MESSAGE}]},
+        )
+    except Exception as exc:
+        raise InterruptionRecoveryError(
+            f"cannot preserve the interrupted turn: {exc}"
+        ) from exc
+
+
 def run(
     agent: Any,
     task: str,
@@ -663,17 +687,21 @@ def run(
         "skills_metadata": None,
     }
 
-    while True:
-        pending, final = _stream_once(
-            agent, request, config, redactions, final, console
-        )
-        if not pending:
-            break
+    try:
+        while True:
+            pending, final = _stream_once(
+                agent, request, config, redactions, final, console
+            )
+            if not pending:
+                break
 
-        resume = _build_resume(
-            pending, decide, show_actions, redactions, approval_console
-        )
-        request = _resume_command(pending, resume)
+            resume = _build_resume(
+                pending, decide, show_actions, redactions, approval_console
+            )
+            request = _resume_command(pending, resume)
+    except (KeyboardInterrupt, ApprovalAborted):
+        _record_interruption(agent, config)
+        raise
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")
