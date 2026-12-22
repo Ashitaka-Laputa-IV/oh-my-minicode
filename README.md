@@ -82,7 +82,7 @@ Zed 的 `settings.json` 示例（按实际路径替换）：
 
 ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具会照常加载；权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。
 
-会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。
+会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。同一工作区只运行一个 ACP server：启动时会在 `<workspace>/.omn/acp.lock` 持有跨进程互斥锁，第二个 `omn --acp` 会报错退出，不会打开 SQLite 或改动已有会话数据；进程正常退出或崩溃后锁由系统自动释放，不同工作区互不影响。
 
 已知限制：
 
@@ -90,7 +90,7 @@ ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 
 - 依赖 elicitation 的 MCP 工具没有接入 ACP 回调；遇到时可能重复提示或卡住，移除该 server 或重启会话。
 - `.omn/mcp.json` 在 server 启动时加载；修改后需要重启 server。
 - 同一会话内修改 `skills/` 后需要新会话或重启 server 才生效。
-- 同一工作区只运行一个 ACP server；Windows 没有跨进程会话锁。
+- 同一工作区只运行一个 ACP server，第二个进程会因工作区锁被占用而报错退出。
 - 不承诺 `session/delete`、fork 或 list；适配器未广告这些能力。
 - 权限卡显示原始参数，按敏感信息处理。
 
