@@ -1,5 +1,7 @@
 import asyncio
+import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,12 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from oh_my_minicode import acp_server
-from oh_my_minicode.acp_server import OmnAcpServer, build_acp_server, serve
+from oh_my_minicode.acp_server import (
+    OmnAcpServer,
+    _workspace_lock,
+    build_acp_server,
+    serve,
+)
 from oh_my_minicode.config import Settings
 
 
@@ -497,3 +504,120 @@ def test_serve_restricts_artifact_permissions(
 
     assert stat.S_IMODE((tmp_path / ".omn").stat().st_mode) == 0o700
     assert stat.S_IMODE((tmp_path / ".omn" / "acp.sqlite").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / ".omn" / "acp.lock").stat().st_mode) == 0o600
+
+
+def test_workspace_lock_rejects_concurrent_and_isolates_workspaces(tmp_path: Path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+
+    with _workspace_lock(first):
+        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(first):
+            pass
+        with _workspace_lock(second):
+            pass
+
+    with _workspace_lock(first):
+        pass
+
+
+def test_serve_rejects_locked_workspace_without_touching_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    omn_dir = tmp_path / ".omn"
+    omn_dir.mkdir()
+    database = omn_dir / "acp.sqlite"
+    database.write_bytes(b"existing-checkpoint")
+    calls: list[Any] = []
+
+    async def fake_run_agent(server: Any) -> None:
+        calls.append(server)
+
+    monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
+
+    with _workspace_lock(tmp_path), pytest.raises(RuntimeError, match="already running"):
+        asyncio.run(serve(tmp_path, "key"))
+
+    assert calls == []
+    assert database.read_bytes() == b"existing-checkpoint"
+    assert (omn_dir / "acp-sessions").exists() is False
+
+
+_LOCK_CHILD = """
+import os
+import sys
+from pathlib import Path
+
+from oh_my_minicode.acp_server import _workspace_lock
+
+with _workspace_lock(Path(sys.argv[1])):
+    print("locked", flush=True)
+    sys.stdin.readline()
+    if sys.argv[2] == "crash":
+        os._exit(1)
+"""
+
+
+def _spawn_lock_child(tmp_path: Path, mode: str) -> subprocess.Popen[str]:
+    env = os.environ.copy()
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
+    return subprocess.Popen(
+        [sys.executable, "-c", _LOCK_CHILD, str(tmp_path), mode],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+
+def _wait_for_child_lock(proc: subprocess.Popen[str]) -> None:
+    assert proc.stdout is not None
+    line = proc.stdout.readline()
+    if line.strip() != "locked":
+        _, err = proc.communicate(timeout=10)
+        pytest.fail(f"child failed to acquire lock: {line!r} {err!r}")
+
+
+def _stop_child(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait(timeout=10)
+
+
+def test_workspace_lock_blocks_other_process_until_normal_release(tmp_path: Path):
+    proc = _spawn_lock_child(tmp_path, "hold")
+    try:
+        _wait_for_child_lock(proc)
+        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(tmp_path):
+            pass
+        assert proc.stdin is not None
+        proc.stdin.write("\n")
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        _stop_child(proc)
+
+    with _workspace_lock(tmp_path):
+        pass
+
+
+def test_workspace_lock_released_after_child_crash(tmp_path: Path):
+    proc = _spawn_lock_child(tmp_path, "crash")
+    try:
+        _wait_for_child_lock(proc)
+        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(tmp_path):
+            pass
+        assert proc.stdin is not None
+        proc.stdin.write("\n")
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 1
+    finally:
+        _stop_child(proc)
+
+    with _workspace_lock(tmp_path):
+        pass
