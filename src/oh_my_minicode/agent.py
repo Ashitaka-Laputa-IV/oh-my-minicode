@@ -506,7 +506,7 @@ def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
 def _decisions_for(
     actions: list[Any],
     configs: list[Any],
-    decide: Callable[[dict[str, Any]], bool] | None,
+    decide: Callable[[dict[str, Any]], bool | str] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
     console: Console,
@@ -545,11 +545,15 @@ def _decisions_for(
                         _sanitize_display(line), style="dim", markup=False
                     )
 
-            approved = False if decide is None else decide(action)
-            if not isinstance(approved, bool):
+            result = False if decide is None else decide(action)
+            if not isinstance(result, (bool, str)) or (
+                isinstance(result, str) and not result.strip()
+            ):
                 raise InvalidApprovalRequestError(
-                    "approver returned a non-boolean decision"
+                    "approver returned an invalid decision"
                 )
+            approved = result is True
+            reason = result.strip() if isinstance(result, str) else None
 
             if decide is None:
                 console.print(
@@ -561,7 +565,9 @@ def _decisions_for(
                 console.print(f"[{color}]{word}[/]: {display_name}")
 
             decision = {"type": "approve" if approved else "reject"}
-            if decide is None:
+            if reason is not None:
+                decision["message"] = reason
+            elif decide is None:
                 decision["message"] = (
                     "Rejected automatically because this session is not "
                     "interactive and --yes was not passed. The tool was not "
@@ -590,7 +596,7 @@ def _decisions_for(
 
 def _build_resume(
     pending: list[Any],
-    decide: Callable[[dict[str, Any]], bool] | None,
+    decide: Callable[[dict[str, Any]], bool | str] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
     console: Console,
@@ -640,7 +646,7 @@ def run(
     task: str,
     config: dict[str, Any],
     redactions: tuple[str, ...] = (),
-    decide: Callable[[dict[str, Any]], bool] | None = None,
+    decide: Callable[[dict[str, Any]], bool | str] | None = None,
     show_actions: bool = True,
     console: Console | None = None,
     approval_console: Console | None = None,
