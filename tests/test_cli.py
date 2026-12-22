@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from oh_my_minicode import acp_server, cli
+from oh_my_minicode import __version__, acp_server, cli
 from oh_my_minicode.agent import (
     ApprovalAborted,
     InvalidApprovalRequestError,
@@ -314,6 +314,29 @@ def test_help_ignores_invalid_settings(
 
     assert exc.value.code == 0
     assert "--task" in capsys.readouterr().out
+
+
+def test_version_prints_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+):
+    monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "not-a-number")
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--version"])
+
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"omn {__version__}"
+
+
+def test_package_version_falls_back_to_source(monkeypatch: pytest.MonkeyPatch):
+    def missing(name: str):
+        raise cli.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(cli.metadata, "version", missing)
+
+    assert cli._package_version() == __version__
 
 
 def test_help_uses_configured_api_key_env(

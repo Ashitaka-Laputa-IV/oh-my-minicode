@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 
+from oh_my_minicode import __version__
 from oh_my_minicode.agent import (
     ApprovalAborted,
     InvalidApprovalRequestError,
@@ -34,6 +36,13 @@ from oh_my_minicode.mcp import load_mcp_tools
 from oh_my_minicode.paths import OMN_DIR_NAME
 
 
+def _package_version() -> str:
+    try:
+        return metadata.version("oh-my-minicode")
+    except metadata.PackageNotFoundError:
+        return __version__
+
+
 def build_parser() -> argparse.ArgumentParser:
     api_key_env = os.environ.get(ENV_API_KEY_ENV) or DEFAULT_API_KEY_ENV
     parser = argparse.ArgumentParser(
@@ -41,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
         epilog=(
             f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
-            f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>.sqlite 下，并已被 git 忽略。"
+            f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>-<hash>.sqlite 下，并已被 git 忽略。"
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
@@ -73,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help="自动批准需要审批的工具调用；只对本次运行有效。",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {_package_version()}",
     )
     task = parser.add_mutually_exclusive_group(required=True)
     task.add_argument("--task", help="要执行的任务。")

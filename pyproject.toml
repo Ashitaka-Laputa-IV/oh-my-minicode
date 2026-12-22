@@ -1,8 +1,20 @@
 [project]
 name = "oh-my-minicode"
-version = "0.0.0"
+dynamic = ["version"]
 description = "A code-agent built with deepagents"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ashitaka" }]
+keywords = ["agent", "coding-agent", "deepagents", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
 requires-python = ">=3.12"
 dependencies = [
     "agent-client-protocol>=1.0,<2",
@@ -19,12 +31,21 @@ dependencies = [
 [project.scripts]
 omn = "oh_my_minicode.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/Ashitaka-Laputa-IV/oh-my-minicode"
+Repository = "https://github.com/Ashitaka-Laputa-IV/oh-my-minicode"
+Issues = "https://github.com/Ashitaka-Laputa-IV/oh-my-minicode/issues"
+Changelog = "https://github.com/Ashitaka-Laputa-IV/oh-my-minicode/blob/main/CHANGELOG.md"
+
 [dependency-groups]
 dev = ["pytest>=8.3", "pytest-cov>=7.1.0", "ruff>=0.8"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/oh_my_minicode/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/oh_my_minicode"]
