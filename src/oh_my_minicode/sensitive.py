@@ -24,6 +24,10 @@ def _is_sensitive_component(
     *,
     is_last: bool = True,
 ) -> bool:
+    """判断单个路径组件是否敏感。
+
+    先按 Win32 规则去掉尾部点和空格再匹配；环境变量模板只作为最后一段时放行。
+    """
     lower = name.rstrip(" .").casefold()
     if not lower:
         return False
@@ -39,6 +43,7 @@ def _is_sensitive_component(
         return True
     if TOKEN_JS_RE.search(lower):
         return True
+    # .config/gh-apps 需要两个相邻组件共同判断，单独的 .config 不算敏感。
     return lower == ".config" and next_name == "gh-apps"
 
 

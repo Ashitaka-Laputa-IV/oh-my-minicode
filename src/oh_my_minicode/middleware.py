@@ -69,6 +69,7 @@ _FS_POLICY_TOOLS = frozenset({"read_file", "write_file", "edit_file", "delete"})
 
 
 def _resolved_virtual_path(root: Path, normalized: str) -> str | None:
+    """返回经符号链接解析后仍位于工作区内的虚拟路径；越界或解析失败返回 None。"""
     try:
         resolved = (root / normalized.lstrip("/")).resolve()
     except (OSError, RuntimeError):
@@ -81,6 +82,7 @@ def _resolved_virtual_path(root: Path, normalized: str) -> str | None:
 
 
 def _path_is_sensitive(root: Path, normalized: str) -> bool:
+    """请求路径或其符号链接目标命中敏感路径定义时返回 True。"""
     if is_sensitive_path(normalized):
         return True
     resolved = _resolved_virtual_path(root, normalized)
@@ -88,14 +90,21 @@ def _path_is_sensitive(root: Path, normalized: str) -> bool:
 
 
 def _delete_hits_sensitive(root: Path, normalized: str) -> bool:
+    """删除目标本身或其真实子树包含敏感路径时返回 True。
+
+    不能用根锚定的敏感路径通配 write 规则代替：那会过度拒绝普通目录删除。
+    这里解析实际删除目标并扫描子树；解析或扫描失败一律拒绝。
+    """
     if normalized == "/" or _path_is_sensitive(root, normalized):
         return True
+    # 删除会跟随符号链接落到真实目标，因此按解析后的目标检查。
     try:
         target = (root / normalized.lstrip("/")).resolve()
         relative = target.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         return True
     if relative == Path("."):
+        # 解析后等于工作区根，等同于删除根目录。
         return True
     if is_sensitive_path(f"/{relative.as_posix()}"):
         return True
@@ -104,6 +113,7 @@ def _delete_hits_sensitive(root: Path, normalized: str) -> bool:
             return False
     except OSError:
         return True
+    # 递归检查待删子树；followlinks=False 与 rmtree 不跟随子树内链接的行为一致。
     try:
         for directory, dirnames, filenames in os.walk(target, followlinks=False):
             for name in (*dirnames, *filenames):
@@ -133,6 +143,7 @@ class FilesystemPolicyMiddleware(AgentMiddleware):
         self.root = root.resolve()
 
     def _rejection(self, request: ToolCallRequest) -> ToolMessage | None:
+        """命中敏感路径时返回拒绝消息；工具不适用、路径非法或未命中时返回 None。"""
         name = request.tool_call["name"]
         if name not in _FS_POLICY_TOOLS:
             return None
