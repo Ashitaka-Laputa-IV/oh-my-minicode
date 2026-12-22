@@ -35,8 +35,13 @@ from rich.markup import escape
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
-from oh_my_minicode.middleware import ShellPolicyMiddleware
+from oh_my_minicode.middleware import FilesystemPolicyMiddleware, ShellPolicyMiddleware
 from oh_my_minicode.policy import check_command
+from oh_my_minicode.sensitive import (
+    env_template_globs,
+    root_write_deny_globs,
+    sensitive_read_globs,
+)
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -95,7 +100,10 @@ EXECUTE_DESCRIPTION = (
     "在主机上执行 shell 命令，工作目录为工作区根目录。"
     "这不是隔离的沙箱：命令以调用者的权限运行。"
     "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
-    f"读写取密钥/环境变量、git、{paths.OMN_DIR_NAME}/和提权等会被拒绝。"
+    f"读取或写入密钥/环境变量、访问敏感路径（.env、.git、{paths.OMN_DIR_NAME}、"
+    "私钥、凭据等；.env.example/.env.sample/.env.template 模板除外）和"
+    "高危 git 操作会被拒绝；"
+    "git status/diff 等只读 git 操作允许。"
     "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
     "换一种安全的做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
@@ -201,6 +209,27 @@ def build_system_prompt(resolved_path: Path) -> str:
     )
 
 
+def build_file_permissions() -> list[FilesystemPermission]:
+    """从共享敏感路径定义派生文件权限规则。"""
+    return [
+        FilesystemPermission(
+            operations=["read", "write"],
+            paths=list(env_template_globs()),
+            mode="allow",
+        ),
+        FilesystemPermission(
+            operations=["read"],
+            paths=list(sensitive_read_globs()),
+            mode="deny",
+        ),
+        FilesystemPermission(
+            operations=["write"],
+            paths=list(root_write_deny_globs()),
+            mode="deny",
+        ),
+    ]
+
+
 def build_agent(
     model: ChatLiteLLM,
     resolved_path: Path,
@@ -220,6 +249,7 @@ def build_agent(
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
     shell_policy = ShellPolicyMiddleware(resolved_path)
+    filesystem_policy = FilesystemPolicyMiddleware(resolved_path)
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
     system_prompt = build_system_prompt(resolved_path)
@@ -230,7 +260,7 @@ def build_agent(
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
         "system_prompt": system_prompt,
-        "middleware": [memory, shell_policy],
+        "middleware": [memory, shell_policy, filesystem_policy],
     }
     if skills is not None:
         subagent["skills"] = skills
@@ -244,42 +274,8 @@ def build_agent(
         system_prompt=system_prompt,
         tools=extra_tools or None,
         backend=backend,
-        permissions=[
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env.example",
-                    "/.env.sample",
-                    "/.env.template",
-                    "/**/.env.example",
-                    "/**/.env.sample",
-                    "/**/.env.template",
-                ],
-                mode="allow",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/**/.env", "/**/.env.*", "/**/.git/**"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/.env.*"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env",
-                    "/.git",
-                    "/.git/**",
-                    paths.OMN_VIRTUAL_PATH,
-                    f"{paths.OMN_VIRTUAL_PATH}/**",
-                ],
-                mode="deny",
-            ),
-        ],
-        middleware=[memory, shell_policy, compact],
+        permissions=build_file_permissions(),
+        middleware=[memory, shell_policy, filesystem_policy, compact],
         skills=skills,
         subagents=[subagent],
         interrupt_on=_approval_gate(extra_tool_names) if use_approval else None,

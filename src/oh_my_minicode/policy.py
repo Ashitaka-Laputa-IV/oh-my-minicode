@@ -4,6 +4,8 @@ import re
 import shlex
 from pathlib import Path
 
+from oh_my_minicode.sensitive import shell_path_patterns
+
 _DANGEROUS_REASON = (
     "策略拒绝：命令包含不允许的 shell 语法（命令替换、重定向、后台执行、"
     "变量展开或换行）；请拆成简单命令。"
@@ -68,22 +70,7 @@ _DISCARD_TARGETS = frozenset(
 )
 
 _PATH_RULES = (
-    re.compile(r"(?<![\w.-])\.env(?![.\w-])", re.IGNORECASE),
-    re.compile(
-        r"(?<![\w.-])\.env\.(?!example(?:$|[\s\"'/:])|sample(?:$|[\s\"'/:])|"
-        r"template(?:$|[\s\"'/:]))[\w.-]+",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\.pem(?=$|[\s\"'/:])", re.IGNORECASE),
-    re.compile(r"\bid_(?:rsa|ed25519|ecdsa)\b", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.ssh(?:/|[\s\"']|$)", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.aws(?:/|[\s\"']|$)", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.config/gh-apps\b", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.git(?:/|[\s\"']|$)", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.netrc\b", re.IGNORECASE),
-    re.compile(r"(?:^|[/\s\"'=])\.npmrc\b", re.IGNORECASE),
-    re.compile(r"\bcredentials[\w.-]*\.json\b", re.IGNORECASE),
-    re.compile(r"\btoken\.js\b", re.IGNORECASE),
+    *shell_path_patterns(),
     re.compile(r"\bgh\s+auth\s+token\b", re.IGNORECASE),
     re.compile(r"[%$]\{?(?:env:)?" + _SECRET_NAME + r"\b\}?", re.IGNORECASE),
     re.compile(r"\bEnv:?" + _SECRET_NAME + r"\b", re.IGNORECASE),
@@ -321,7 +308,10 @@ def _check_secrets(command: str) -> str | None:
 
 
 def check_command(command: str, cwd: Path) -> str | None:
-    """返回拒绝原因；允许时返回 None。"""
+    """返回拒绝原因；允许时返回 None。
+
+    ``cwd`` 保留兼容签名但当前未使用；策略只检查命令文本，不解析实际工作目录。
+    """
     if not isinstance(command, str) or not command.strip():
         return None
     try:

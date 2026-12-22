@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from oh_my_minicode import __version__, cli
-from oh_my_minicode.agent import _session_filename
+from oh_my_minicode.agent import EXECUTE_DESCRIPTION, _session_filename
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_MODEL,
@@ -86,3 +86,17 @@ def test_changelog_lists_current_version():
     changelog = _read("CHANGELOG.md")
 
     assert re.search(rf"^## \[{re.escape(__version__)}\]", changelog, re.MULTILINE)
+
+
+def test_sensitive_path_and_git_docs_are_consistent():
+    readme = _read("README.md")
+    help_text = cli.build_parser().format_help()
+    for text in (readme, help_text, EXECUTE_DESCRIPTION):
+        assert "不是" in text
+        assert "沙箱" in text
+        assert ".omn" in text
+        assert "git status" in text
+        assert "高危 git" in text or "高风险 git" in text
+    assert ".env.*` 的写入/删除仍未拦" not in readme
+    assert "读写取密钥" not in EXECUTE_DESCRIPTION
+    assert "、git、" not in EXECUTE_DESCRIPTION
