@@ -39,6 +39,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 - `-i` / `--interactive` 进入交互式 REPL。
 - `--session` 是会话名，默认 `default`。
 - `--yes` 自动批准需要审批的工具调用；只对本次运行有效。
+- `--version` 打印版本号并退出。
 
 不带 `-i` 时每次命令只跑一轮，过程中可以多次暂停等待审批。过程（工具名、参数、结果摘要）、审批提示和最终回答都直接输出。
 
@@ -82,7 +83,7 @@ Zed 的 `settings.json` 示例（按实际路径替换）：
 
 ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具会照常加载；权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。
 
-会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。
+会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。同一工作区只运行一个 ACP server：启动时会在 `<workspace>/.omn/acp.lock` 持有跨进程互斥锁，第二个 `omn --acp` 会报错退出，不会打开 SQLite 或改动已有会话数据；进程正常退出或崩溃后锁由系统自动释放，不同工作区互不影响。
 
 已知限制：
 
@@ -90,7 +91,7 @@ ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 
 - 依赖 elicitation 的 MCP 工具没有接入 ACP 回调；遇到时可能重复提示或卡住，移除该 server 或重启会话。
 - `.omn/mcp.json` 在 server 启动时加载；修改后需要重启 server。
 - 同一会话内修改 `skills/` 后需要新会话或重启 server 才生效。
-- 同一工作区只运行一个 ACP server；Windows 没有跨进程会话锁。
+- 同一工作区只运行一个 ACP server，第二个进程会因工作区锁被占用而报错退出。
 - 不承诺 `session/delete`、fork 或 list；适配器未广告这些能力。
 - 权限卡显示原始参数，按敏感信息处理。
 
@@ -105,7 +106,7 @@ ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 ke
 - `edit_file`
 - `delete`
 
-终端里会逐个显示工具名和参数。输入 `y` 或 `yes` 批准；其他输入都算拒绝。`write_file` 和 `edit_file` 显示文件路径和内容预览，`delete` 显示要删的路径。
+终端里会逐个显示工具名和参数。输入 `y` 或 `yes` 批准；其他输入都算拒绝，空输入也拒绝。输入 `n: 原因` 可以把拒绝理由作为工具消息回传给模型，让模型在下一轮调整做法。`write_file` 和 `edit_file` 显示文件路径和内容预览，`delete` 显示要删的路径。
 
 非终端环境（stdin 不是终端）默认拒绝所有受控调用，并给出启动提示和逐项拒绝记录。加 `--yes` 则全部批准，不读输入。`--yes` 只对本次运行有效。
 
@@ -123,7 +124,7 @@ ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 ke
 
 ## 对话历史
 
-对话保存在 `<path>/.omn/<session>.sqlite`。每个 session 使用独立数据库，`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
+对话保存在 `<path>/.omn/` 下，每个 session 使用独立数据库。文件名由会话名和哈希组成：会话名里 `[A-Za-z0-9._-]` 之外的字符替换为 `_`，去掉首尾的 `.` 和 `_`，为空时用 `default`；哈希是原始会话名 UTF-8 的 SHA-256 前 8 位，用于避免不同会话重名，完整格式是 `<安全化会话名>-<8位哈希>.sqlite`（例如 `fix-tests` 对应 `fix-tests-8cee8848.sqlite`）。`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
 
 同一个 `--session` 会接着上次的对话；换一个 `--session` 就是新对话。`AGENTS.md` 会在会话第一次运行时快照；一次性运行里改了文件要换新 session 才会生效。REPL 里的 `/reset` 会清空当前会话的对话历史，下一轮会重新读取 `AGENTS.md`。
 
@@ -132,20 +133,6 @@ ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 ke
 如果进程在暂停中退出，下一次同 session 运行会把遗留调用标记为未完成并继续。旧动作可能已经产生部分副作用；想要干净重试，换一个 `--session`。
 
 SQLite 里是明文对话，可能包含工具读到的内容和审批参数。把 `.omn/` 当敏感目录，不要提交；删除它可以清历史。
-
-## 可追溯记录
-
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
-
-```bash
-omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
-tracekit view --dev  # 查看所有运行
-
-# 需要手动重跑导出时：
-tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
-```
-
-自动导出取最新一条 run；并行跑多个会话时用 `tracekit export --v2 --run <id>` 指定。签名记录本身保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
 
 ## 可追溯记录
 
@@ -212,9 +199,9 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 ## 开发
 
 ```bash
+uv sync --frozen
 uv run ruff check .
 uv run pytest -q --cov=oh_my_minicode --cov-report=term-missing
-uv sync --frozen
 ```
 
-覆盖率下限 90%，配置在 `pyproject.toml`；新增代码自带测试，不要靠降低下限过 CI。
+覆盖率下限 90%，配置在 `pyproject.toml`；新增代码自带测试，不要靠降低下限过 CI。贡献流程和发布步骤见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。

@@ -1,7 +1,8 @@
 """ACP server 的会话边界与运行时接线。"""
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +147,52 @@ def _ensure_not_linked(path: Path) -> None:
         raise RuntimeError(f"refusing to use a linked ACP path: {path}")
 
 
+def _lock_fd(fd: int, workspace: Path, lock_path: Path) -> None:
+    """非阻塞获取文件独占锁；Windows 需锁 1 个字节，文件为空时先写入占位字节，冲突时报错。"""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.fchmod(fd, 0o600)
+    except OSError as exc:
+        raise RuntimeError(
+            "another omn --acp server is already running for this workspace: "
+            f"{workspace} (lock file: {lock_path})"
+        ) from exc
+
+
+def _unlock_fd(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        with suppress(OSError):
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+@contextmanager
+def _workspace_lock(workspace: Path) -> Generator[None, None, None]:
+    """持有工作区级 ACP 互斥锁；正常退出或进程崩溃后由系统释放。"""
+    lock_path = ensure_omn_dir(workspace) / "acp.lock"
+    _ensure_not_linked(lock_path)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        _lock_fd(fd, workspace, lock_path)
+        yield
+    finally:
+        _unlock_fd(fd)
+        os.close(fd)
+
+
 async def serve(
     workspace: Path,
     api_key: str,
@@ -155,8 +202,11 @@ async def serve(
 ) -> int:
     """在 stdio 上运行 ACP server；extra_tools 为工作区 MCP 工具，正常 EOF 返回 0。"""
     workspace = workspace.resolve()
-    database = ensure_omn_dir(workspace) / "acp.sqlite"
+    omn_dir = ensure_omn_dir(workspace)
+    lock_path = omn_dir / "acp.lock"
+    database = omn_dir / "acp.sqlite"
     for path in (
+        lock_path,
         database,
         database.with_name(f"{database.name}-wal"),
         database.with_name(f"{database.name}-shm"),
@@ -164,16 +214,17 @@ async def serve(
     ):
         _ensure_not_linked(path)
 
-    async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
-        if os.name != "nt":
-            database.chmod(0o600)  # checkpoint 是明文，只允许属主读写
-        await saver.setup()
-        server = build_acp_server(
-            workspace,
-            api_key,
-            saver,
-            extra_tools=extra_tools,
-            settings=settings,
-        )
-        await run_agent(server)
+    with _workspace_lock(workspace):
+        async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+            if os.name != "nt":
+                database.chmod(0o600)  # checkpoint 是明文，只允许属主读写
+            await saver.setup()
+            server = build_acp_server(
+                workspace,
+                api_key,
+                saver,
+                extra_tools=extra_tools,
+                settings=settings,
+            )
+            await run_agent(server)
     return 0

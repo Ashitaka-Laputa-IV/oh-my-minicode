@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +13,10 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 
+from oh_my_minicode import __version__
 from oh_my_minicode.agent import (
     ApprovalAborted,
+    InterruptionRecoveryError,
     InvalidApprovalRequestError,
     _is_tty,
     _make_console,
@@ -34,6 +37,13 @@ from oh_my_minicode.mcp import load_mcp_tools
 from oh_my_minicode.paths import OMN_DIR_NAME
 
 
+def _package_version() -> str:
+    try:
+        return metadata.version("oh-my-minicode")
+    except metadata.PackageNotFoundError:
+        return __version__
+
+
 def build_parser() -> argparse.ArgumentParser:
     api_key_env = os.environ.get(ENV_API_KEY_ENV) or DEFAULT_API_KEY_ENV
     parser = argparse.ArgumentParser(
@@ -41,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
         epilog=(
             f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
-            f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>.sqlite 下，并已被 git 忽略。"
+            f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>-<hash>.sqlite 下，并已被 git 忽略。"
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
@@ -73,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help="自动批准需要审批的工具调用；只对本次运行有效。",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {_package_version()}",
     )
     task = parser.add_mutually_exclusive_group(required=True)
     task.add_argument("--task", help="要执行的任务。")
@@ -161,16 +176,19 @@ def _make_decider(
     auto_approve: bool,
     interactive: bool,
     console: Console,
-) -> Callable[[dict[str, Any]], bool] | None:
+) -> Callable[[dict[str, Any]], bool | str] | None:
     if auto_approve:
         return lambda _action: True
     if not interactive:
         return None
 
-    def decide(_action: dict[str, Any]) -> bool:
+    def decide(_action: dict[str, Any]) -> bool | str:
         try:
             console.print(
-                "批准执行？[y/N] ", end="", markup=False, highlight=False
+                "批准执行？[y/N]（可输入 n: 原因拒绝） ",
+                end="",
+                markup=False,
+                highlight=False,
             )
             answer = sys.stdin.readline()
         except KeyboardInterrupt as exc:
@@ -179,7 +197,11 @@ def _make_decider(
             raise ApprovalAborted(f"cannot read approval: {exc}") from exc
         if answer == "":
             raise ApprovalAborted("approval aborted")
-        return answer.strip().casefold() in {"y", "yes"}
+        answer = answer.strip()
+        prefix, separator, reason = answer.partition(":")
+        if separator and prefix.strip().casefold() == "n":
+            return reason.strip() or False
+        return answer.casefold() in {"y", "yes"}
 
     return decide
 
@@ -223,12 +245,19 @@ def _repl(
         try:
             final = run_turn(task)
         except KeyboardInterrupt:
-            if _try_reset(reset, error):
-                error.print("[yellow]已中断，当前会话历史已清空。[/]")
-            else:
-                error.print("[yellow]已中断。[/]")
+            error.print("[yellow]已中断，历史已保留；输入新指令可转向。[/]")
             continue
-        except (ApprovalAborted, InvalidApprovalRequestError) as exc:
+        except ApprovalAborted as exc:
+            _print_error(error, str(exc))
+            error.print("[yellow]审批中止，历史已保留；输入新指令可转向。[/]")
+            continue
+        except InterruptionRecoveryError as exc:
+            reset_ok = _try_reset(reset, error)
+            _print_error(error, str(exc))
+            if reset_ok:
+                error.print("[yellow]中断状态无法恢复，当前会话历史已重置。[/]")
+            continue
+        except InvalidApprovalRequestError as exc:
             reset_ok = _try_reset(reset, error)
             _print_error(error, str(exc))
             if reset_ok:

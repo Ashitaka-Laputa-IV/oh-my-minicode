@@ -36,6 +36,7 @@ from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.middleware import ShellPolicyMiddleware
+from oh_my_minicode.policy import check_command
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -113,6 +114,10 @@ class InvalidApprovalRequestError(RuntimeError):
     pass
 
 
+class InterruptionRecoveryError(RuntimeError):
+    pass
+
+
 def _approval_gate(
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
@@ -139,6 +144,7 @@ def build_model(
         "model": settings.model,
         "api_key": api_key,
         "model_kwargs": model_kwargs,
+        "max_retries": 3,
     }
     if settings.request_timeout is not None:
         kwargs["request_timeout"] = settings.request_timeout
@@ -508,7 +514,7 @@ def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
 def _decisions_for(
     actions: list[Any],
     configs: list[Any],
-    decide: Callable[[dict[str, Any]], bool] | None,
+    decide: Callable[[dict[str, Any]], bool | str] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
     console: Console,
@@ -526,38 +532,55 @@ def _decisions_for(
             args = {}
 
         display_name = escape(_sanitize_display(name))
-        if show_actions and decide is not None:
-            console.print(
-                f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                f"[yellow]需要批准：[/][bold]{display_name}[/]"
-            )
-            for line in _format_action(name, args, redactions):
-                console.print(
-                    _sanitize_display(line), style="dim", markup=False
-                )
+        policy_reason = None
+        if name == "execute":
+            command = args.get("command")
+            if isinstance(command, str):
+                policy_reason = check_command(command, Path("."))
 
-        approved = False if decide is None else decide(action)
-        if not isinstance(approved, bool):
-            raise InvalidApprovalRequestError(
-                "approver returned a non-boolean decision"
-            )
-
-        if decide is None:
-            console.print(
-                f"[red]rejected (non-interactive)[/]: {display_name}"
-            )
+        if policy_reason is not None:
+            approved = False
+            console.print(f"[red]rejected (policy)[/]: {display_name}")
+            decision = {"type": "reject", "message": policy_reason}
         else:
-            color = "green" if approved else "red"
-            word = "approved" if approved else "rejected"
-            console.print(f"[{color}]{word}[/]: {display_name}")
+            if show_actions and decide is not None:
+                console.print(
+                    f"[bold yellow]\\[{index}/{len(actions)}][/] "
+                    f"[yellow]需要批准：[/][bold]{display_name}[/]"
+                )
+                for line in _format_action(name, args, redactions):
+                    console.print(
+                        _sanitize_display(line), style="dim", markup=False
+                    )
 
-        decision = {"type": "approve" if approved else "reject"}
-        if decide is None:
-            decision["message"] = (
-                "Rejected automatically because this session is not "
-                "interactive and --yes was not passed. The tool was not "
-                "executed. Do not retry unless the user asks."
-            )
+            result = False if decide is None else decide(action)
+            if not isinstance(result, (bool, str)) or (
+                isinstance(result, str) and not result.strip()
+            ):
+                raise InvalidApprovalRequestError(
+                    "approver returned an invalid decision"
+                )
+            approved = result is True
+            reason = result.strip() if isinstance(result, str) else None
+
+            if decide is None:
+                console.print(
+                    f"[red]rejected (non-interactive)[/]: {display_name}"
+                )
+            else:
+                color = "green" if approved else "red"
+                word = "approved" if approved else "rejected"
+                console.print(f"[{color}]{word}[/]: {display_name}")
+
+            decision = {"type": "approve" if approved else "reject"}
+            if reason is not None:
+                decision["message"] = reason
+            elif decide is None:
+                decision["message"] = (
+                    "Rejected automatically because this session is not "
+                    "interactive and --yes was not passed. The tool was not "
+                    "executed. Do not retry unless the user asks."
+                )
         decisions.append(decision)
 
     for action, review, decision in zip(actions, configs, decisions):
@@ -581,7 +604,7 @@ def _decisions_for(
 
 def _build_resume(
     pending: list[Any],
-    decide: Callable[[dict[str, Any]], bool] | None,
+    decide: Callable[[dict[str, Any]], bool | str] | None,
     show_actions: bool,
     redactions: tuple[str, ...],
     console: Console,
@@ -626,12 +649,31 @@ def _resume_command(
     return Command(resume=resume)
 
 
+INTERRUPTION_MESSAGE = (
+    "The user interrupted the previous turn. Cancel its unfinished work. "
+    "Use the preserved conversation and follow the user's next message; "
+    "do not resume the interrupted work unless explicitly asked."
+)
+
+
+def _record_interruption(agent: Any, config: dict[str, Any]) -> None:
+    try:
+        agent.update_state(
+            config,
+            {"messages": [{"role": "user", "content": INTERRUPTION_MESSAGE}]},
+        )
+    except Exception as exc:
+        raise InterruptionRecoveryError(
+            f"cannot preserve the interrupted turn: {exc}"
+        ) from exc
+
+
 def run(
     agent: Any,
     task: str,
     config: dict[str, Any],
     redactions: tuple[str, ...] = (),
-    decide: Callable[[dict[str, Any]], bool] | None = None,
+    decide: Callable[[dict[str, Any]], bool | str] | None = None,
     show_actions: bool = True,
     console: Console | None = None,
     approval_console: Console | None = None,
@@ -648,17 +690,21 @@ def run(
         "skills_metadata": None,
     }
 
-    while True:
-        pending, final = _stream_once(
-            agent, request, config, redactions, final, console
-        )
-        if not pending:
-            break
+    try:
+        while True:
+            pending, final = _stream_once(
+                agent, request, config, redactions, final, console
+            )
+            if not pending:
+                break
 
-        resume = _build_resume(
-            pending, decide, show_actions, redactions, approval_console
-        )
-        request = _resume_command(pending, resume)
+            resume = _build_resume(
+                pending, decide, show_actions, redactions, approval_console
+            )
+            request = _resume_command(pending, resume)
+    except (KeyboardInterrupt, ApprovalAborted):
+        _record_interruption(agent, config)
+        raise
 
     if not final:
         raise NoFinalAnswerError("agent produced no final answer")

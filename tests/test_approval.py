@@ -174,6 +174,28 @@ def test_each_gated_tool_pauses(tmp_path: Path, name: str, args: dict[str, Any])
     )
 
 
+def test_rejection_reason_reaches_next_model_call(tmp_path: Path):
+    reason = "不要写文件，先给出修改方案"
+    fake = FakeModel(
+        responses=[
+            _tool_call("write_file", {"file_path": "/probe.txt", "content": "x"}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
+
+    final, _ = _run(agent, "probe", decide=lambda _action: reason)
+
+    assert final == "done"
+    assert not (tmp_path / "probe.txt").exists()
+    tool_messages = [
+        message
+        for message in fake.seen_messages[-1]
+        if isinstance(message, ToolMessage)
+    ]
+    assert any(reason in str(message.content) for message in tool_messages)
+
+
 def test_read_only_tool_does_not_pause(tmp_path: Path):
     (tmp_path / "probe.txt").write_text("hello", encoding="utf-8")
     fake = FakeModel(
@@ -316,7 +338,7 @@ def test_run_resumes_one_interrupt_with_flat_decisions():
                         Interrupt(
                             value={
                                 "action_requests": [
-                                    {"name": "execute", "args": {"command": "one"}}
+                                    {"name": "execute", "args": {"command": "echo one"}}
                                 ],
                                 "review_configs": [
                                     {
@@ -358,7 +380,7 @@ def test_run_collects_multiple_interrupts_and_uses_id_map():
                         Interrupt(
                             value={
                                 "action_requests": [
-                                    {"name": "execute", "args": {"command": "one"}}
+                                    {"name": "execute", "args": {"command": "echo one"}}
                                 ],
                                 "review_configs": [
                                     {
@@ -376,7 +398,7 @@ def test_run_collects_multiple_interrupts_and_uses_id_map():
                         Interrupt(
                             value={
                                 "action_requests": [
-                                    {"name": "execute", "args": {"command": "two"}}
+                                    {"name": "execute", "args": {"command": "echo two"}}
                                 ],
                                 "review_configs": [
                                     {
@@ -657,7 +679,7 @@ def test_run_handles_a_second_pause():
                         Interrupt(
                             value={
                                 "action_requests": [
-                                    {"name": "execute", "args": {"command": "one"}}
+                                    {"name": "execute", "args": {"command": "echo one"}}
                                 ],
                                 "review_configs": [
                                     {
@@ -676,7 +698,7 @@ def test_run_handles_a_second_pause():
                         Interrupt(
                             value={
                                 "action_requests": [
-                                    {"name": "execute", "args": {"command": "two"}}
+                                    {"name": "execute", "args": {"command": "echo two"}}
                                 ],
                                 "review_configs": [
                                     {
@@ -818,7 +840,7 @@ def test_run_rejects_mismatched_review_config():
         )
 
 
-def test_run_rejects_non_boolean_decision():
+def test_run_rejects_invalid_decision():
     class FakeAgent:
         def stream(self, request: Any, config: Any, stream_mode: str):
             yield {
@@ -846,7 +868,7 @@ def test_run_rejects_non_boolean_decision():
             "bad",
             {"configurable": {"thread_id": "s"}},
             io.StringIO(),
-            decide=lambda _action: "yes",  # type: ignore[return-value]
+            decide=lambda _action: None,  # type: ignore[return-value]
         )
 
 
@@ -928,3 +950,51 @@ def test_abandoned_pause_does_not_run_and_next_task_continues(tmp_path: Path):
 
 
 
+
+
+def test_policy_denied_execute_skips_approval_and_reports_reason(tmp_path: Path):
+    fake = FakeModel(
+        responses=[_tool_call("execute", {"command": "rm -rf /"}, "c1"), _final()]
+    )
+    agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
+    called = False
+
+    def decide(_action: dict[str, Any]) -> bool:
+        nonlocal called
+        called = True
+        return True
+
+    final, progress = _run(agent, "execute", decide=decide)
+
+    assert final == "done"
+    assert called is False
+    assert "需要批准" not in progress
+    assert "rejected (policy)" in progress
+    tool_messages = [
+        message
+        for message in fake.seen_messages[-1]
+        if isinstance(message, ToolMessage)
+    ]
+    assert any("策略拒绝" in str(message.content) for message in tool_messages)
+
+
+def test_quoted_semicolon_execute_still_requests_approval(tmp_path: Path):
+    fake = FakeModel(
+        responses=[
+            _tool_call("execute", {"command": "python -c \"print('a; b')\""}, "c1"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
+    seen: list[str] = []
+
+    def decide(action: dict[str, Any]) -> bool:
+        seen.append(action["name"])
+        return False
+
+    final, progress = _run(agent, "execute", decide=decide)
+
+    assert final == "done"
+    assert seen == ["execute"]
+    assert "需要批准：execute" in progress
+    assert "rejected: execute" in progress
