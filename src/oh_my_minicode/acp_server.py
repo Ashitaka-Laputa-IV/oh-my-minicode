@@ -148,6 +148,7 @@ def _ensure_not_linked(path: Path) -> None:
 
 
 def _lock_fd(fd: int, workspace: Path, lock_path: Path) -> None:
+    """非阻塞获取文件独占锁；Windows 需锁 1 个字节，文件为空时先写入占位字节，冲突时报错。"""
     try:
         if os.name == "nt":
             import msvcrt
