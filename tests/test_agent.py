@@ -71,6 +71,7 @@ def test_build_model_uses_litellm_with_stable_session_id():
     assert model.api_key == "dummy"
     assert model._get_ls_params()["ls_provider"] == "litellm"
     assert model._get_ls_params()["ls_model_name"] == DEFAULT_MODEL
+    assert model.max_retries == 3
     assert model.model_kwargs["litellm_session_id"]
 
     same = build_model("dummy", "session-a")
