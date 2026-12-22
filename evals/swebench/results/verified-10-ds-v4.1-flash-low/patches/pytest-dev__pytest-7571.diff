@@ -28,3 +28,32 @@ index 11031f2f2..613ff4bc8 100644
          self.handler.setLevel(level)
  
      @contextmanager
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index da5303302..80d388141 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -50,6 +50,24 @@ def test_change_level_undo(testdir):
+     result.stdout.no_fnmatch_line("*log from test2*")
+ 
+ 
++def test_change_handler_level_undo(testdir):
++    """Ensure that the handler level set by 'set_level' is undone after the end of the test"""
++    testdir.makepyfile(
++        """
++        import logging
++
++        def test1(caplog):
++            caplog.set_level(42)
++            assert caplog.handler.level == 42
++
++        def test2(caplog):
++            assert caplog.handler.level == 0
++    """
++    )
++    result = testdir.runpytest()
++    assert result.ret == 0
++
++
+ def test_with_statement(caplog):
+     with caplog.at_level(logging.INFO):
+         logger.debug("handler DEBUG level")

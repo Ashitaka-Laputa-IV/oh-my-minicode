@@ -1,32 +1,24 @@
 diff --git a/pylint/lint/run.py b/pylint/lint/run.py
-index a7e5d557..b3bb6837 100644
+index a7e5d557..03712a5e 100644
 --- a/pylint/lint/run.py
 +++ b/pylint/lint/run.py
-@@ -52,12 +52,14 @@ def _query_cpu() -> int | None:
-         with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as file:
-             cpu_period = int(file.read().rstrip())
-         # Divide quota by period and you should get num of allotted CPU to the container, rounded down if fractional.
--        avail_cpu = int(cpu_quota / cpu_period)
-+        # Make sure we always have at least 1 CPU available.
-+        avail_cpu = max(1, int(cpu_quota / cpu_period))
-     elif Path("/sys/fs/cgroup/cpu/cpu.shares").is_file():
-         with open("/sys/fs/cgroup/cpu/cpu.shares", encoding="utf-8") as file:
+@@ -58,7 +58,9 @@ def _query_cpu() -> int | None:
              cpu_shares = int(file.read().rstrip())
          # For AWS, gives correct value * 1024.
--        avail_cpu = int(cpu_shares / 1024)
-+        # Make sure we always have at least 1 CPU available.
-+        avail_cpu = max(1, int(cpu_shares / 1024))
-     return avail_cpu
+         avail_cpu = int(cpu_shares / 1024)
+-    return avail_cpu
++    if avail_cpu is not None:
++        return max(1, avail_cpu)
++    return None
  
  
-@@ -76,8 +78,8 @@ def _cpu_count() -> int:
+ def _cpu_count() -> int:
+@@ -76,7 +78,7 @@ def _cpu_count() -> int:
      else:
          cpu_count = 1
      if cpu_share is not None:
 -        return min(cpu_share, cpu_count)
--    return cpu_count
 +        return max(1, min(cpu_share, cpu_count))
-+    return cpu_count or 1
+     return cpu_count
  
  
- UNUSED_PARAM_SENTINEL = object()

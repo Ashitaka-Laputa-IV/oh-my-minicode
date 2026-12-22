@@ -1,5 +1,5 @@
 diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py
-index 4f0290a4..443616e8 100644
+index 4f0290a4..bfe612a1 100644
 --- a/seaborn/_core/plot.py
 +++ b/seaborn/_core/plot.py
 @@ -25,7 +25,7 @@ from seaborn._marks.base import Mark
@@ -19,7 +19,7 @@ index 4f0290a4..443616e8 100644
                  paired_axis = axis in p._pair_spec.get("structure", {})
                  cat_scale = isinstance(scale, Nominal)
                  ok_dim = {"x": "col", "y": "row"}[axis]
-@@ -1631,10 +1630,11 @@ class Plotter:
+@@ -1631,6 +1630,7 @@ class Plotter:
              ax = sub["ax"]
              for axis in "xy":
                  axis_key = sub[axis]
@@ -27,25 +27,20 @@ index 4f0290a4..443616e8 100644
  
                  # Axis limits
                  if axis_key in p._limits:
--                    convert_units = getattr(ax, f"{axis}axis").convert_units
-+                    convert_units = axis_obj.convert_units
-                     a, b = p._limits[axis_key]
-                     lo = a if a is None else convert_units(a)
-                     hi = b if b is None else convert_units(b)
 @@ -1644,6 +1644,17 @@ class Plotter:
                          hi = cast(float, hi) + 0.5
                      ax.set(**{f"{axis}lim": (lo, hi)})
  
-+                # Nominal scales are drawn like categorical scales
++                # Nominal scale special-casing
 +                if isinstance(self._scales.get(axis_key), Nominal):
-+                    axis_obj.grid(False)
++                    axis_obj.grid(False, which="both")
 +                    if axis_key not in p._limits:
-+                        n = len(getattr(ax, f"get_{axis}ticks")())
-+                        if n:
-+                            if axis == "x":
-+                                ax.set_xlim(-.5, n - .5, auto=None)
-+                            else:
-+                                ax.set_ylim(n - .5, -.5, auto=None)
++                        nticks = len(axis_obj.get_major_ticks())
++                        lo, hi = -.5, nticks - .5
++                        if axis == "y":
++                            lo, hi = hi, lo
++                        set_lim = getattr(ax, f"set_{axis}lim")
++                        set_lim(lo, hi, auto=None)
 +
          engine_default = None if p._target is not None else "tight"
          layout_engine = p._layout_spec.get("engine", engine_default)

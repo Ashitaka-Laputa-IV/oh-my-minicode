@@ -22,3 +22,25 @@ index a4f4214b1..1c5b64b7b 100644
  
      def set_level(self, level: Union[int, str], logger: Optional[str] = None) -> None:
          """Set the level of a logger for the duration of a test.
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index bcb20de58..b31a90ada 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -151,6 +151,17 @@ def test_clear(caplog):
+     assert not caplog.text
+ 
+ 
++def test_clear_keeps_get_records_consistent(caplog):
++    caplog.set_level(logging.INFO)
++    logger.info("one")
++    assert caplog.get_records("call") == caplog.records
++    caplog.clear()
++    assert caplog.get_records("call") == caplog.records == []
++    logger.info("two")
++    assert [r.message for r in caplog.get_records("call")] == ["two"]
++    assert caplog.get_records("call") == caplog.records
++
++
+ @pytest.fixture
+ def logging_during_setup_and_teardown(caplog):
+     caplog.set_level("INFO")

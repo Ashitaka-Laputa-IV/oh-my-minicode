@@ -15,7 +15,7 @@
     "pytest-dev__pytest-7571"
   ],
   "model_name_or_path": "omn-ds-v4.1-flash-low",
-  "omn_cmd": "omn",
+  "omn_cmd": ".venv/Scripts/omn.exe",
   "omn_model_env": "opencode_go/deepseek-v4.1-flash",
   "reasoning_effort_env": "low",
   "claude_model": null,
@@ -26,6 +26,6 @@
     "output": 0.6,
     "cache_read": 0.003
   },
-  "started_at": "2026-12-20T17:07:28.633759+00:00",
-  "finished_at": "2026-12-20T17:35:28.863595+00:00"
+  "started_at": "2026-12-22T16:37:51.289451+00:00",
+  "finished_at": "2026-12-22T16:49:25.775108+00:00"
 }
