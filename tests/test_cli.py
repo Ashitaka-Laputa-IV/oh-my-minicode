@@ -10,6 +10,7 @@ from rich.console import Console
 from oh_my_minicode import __version__, acp_server, cli
 from oh_my_minicode.agent import (
     ApprovalAborted,
+    InterruptionRecoveryError,
     InvalidApprovalRequestError,
     NoFinalAnswerError,
 )
@@ -813,7 +814,9 @@ def test_repl_reset_failure_is_reported(monkeypatch: pytest.MonkeyPatch):
     assert "locked" in err_buffer.getvalue()
 
 
-def test_repl_interrupt_resets_and_continues(monkeypatch: pytest.MonkeyPatch):
+def test_repl_interrupt_preserves_history_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+):
     _feed_inputs(monkeypatch, "hello", "/exit")
     resets: list[str] = []
     output, error, _, err_buffer = _repl_consoles()
@@ -824,9 +827,28 @@ def test_repl_interrupt_resets_and_continues(monkeypatch: pytest.MonkeyPatch):
     code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
-    assert resets == ["reset"]
+    assert resets == []
     assert "已中断" in err_buffer.getvalue()
-    assert "当前会话历史已清空" in err_buffer.getvalue()
+    assert "历史已保留" in err_buffer.getvalue()
+    assert "输入新指令可转向" in err_buffer.getvalue()
+
+
+def test_repl_unrecoverable_interrupt_resets_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    resets: list[str] = []
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise InterruptionRecoveryError("cannot preserve")
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert resets == ["reset"]
+    assert "中断状态无法恢复" in err_buffer.getvalue()
+    assert "当前会话历史已重置" in err_buffer.getvalue()
 
 
 def test_repl_interrupt_reports_when_reset_fails(
@@ -836,7 +858,7 @@ def test_repl_interrupt_reports_when_reset_fails(
     output, error, _, err_buffer = _repl_consoles()
 
     def run_turn(task: str) -> str:
-        raise KeyboardInterrupt
+        raise InterruptionRecoveryError("cannot preserve")
 
     def reset() -> None:
         raise RuntimeError("locked")
@@ -844,20 +866,12 @@ def test_repl_interrupt_reports_when_reset_fails(
     code = cli._repl(run_turn, reset, output, error)
 
     assert code == 0
-    assert "已中断" in err_buffer.getvalue()
-    assert "当前会话历史已清空" not in err_buffer.getvalue()
+    assert "cannot preserve" in err_buffer.getvalue()
+    assert "当前会话历史已重置" not in err_buffer.getvalue()
     assert "重置会话失败" in err_buffer.getvalue()
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        ApprovalAborted("approval aborted"),
-        InvalidApprovalRequestError("bad payload"),
-    ],
-)
-def test_repl_approval_error_resets_and_continues(
-    failure: Exception,
+def test_repl_approval_abort_preserves_history(
     monkeypatch: pytest.MonkeyPatch,
 ):
     _feed_inputs(monkeypatch, "hello", "/exit")
@@ -865,13 +879,31 @@ def test_repl_approval_error_resets_and_continues(
     output, error, _, err_buffer = _repl_consoles()
 
     def run_turn(task: str) -> str:
-        raise failure
+        raise ApprovalAborted("approval aborted")
+
+    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+
+    assert code == 0
+    assert resets == []
+    assert "approval aborted" in err_buffer.getvalue()
+    assert "历史已保留" in err_buffer.getvalue()
+
+
+def test_repl_invalid_approval_resets_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _feed_inputs(monkeypatch, "hello", "/exit")
+    resets: list[str] = []
+    output, error, _, err_buffer = _repl_consoles()
+
+    def run_turn(task: str) -> str:
+        raise InvalidApprovalRequestError("bad payload")
 
     code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == ["reset"]
-    assert str(failure) in err_buffer.getvalue()
+    assert "bad payload" in err_buffer.getvalue()
     assert "审批中止" in err_buffer.getvalue()
 
 
