@@ -31,6 +31,7 @@ from oh_my_minicode.agent import (
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
+from oh_my_minicode.permission import PermissionMode
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -119,7 +120,7 @@ def test_litellm_harness_profile_overrides_execute_description(
         "session-a",
         Settings(model="opencode_go/another-model"),
     )
-    agent = build_agent(model, tmp_path, use_approval=False)
+    agent = build_agent(model, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     execute = next(
@@ -130,7 +131,7 @@ def test_litellm_harness_profile_overrides_execute_description(
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
@@ -139,7 +140,7 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
 def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
@@ -155,7 +156,7 @@ def _echo_tool() -> StructuredTool:
 
 def test_agent_binds_extra_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False, extra_tools=[_echo_tool()])
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[_echo_tool()])
     _run(agent, "hello")
 
     assert "srv_echo" in {_tool_name(tool) for tool in fake.bound_tools}
@@ -165,16 +166,16 @@ def test_agent_rejects_nameless_or_duplicate_extra_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
 
     with pytest.raises(ValueError, match="must have names"):
-        build_agent(fake, tmp_path, use_approval=False, extra_tools=[object()])
+        build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[object()])
 
     tool = _echo_tool()
     with pytest.raises(ValueError, match="unique"):
-        build_agent(fake, tmp_path, use_approval=False, extra_tools=[tool, tool])
+        build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[tool, tool])
 
 
 def test_execute_description_describes_host_shell(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
@@ -187,7 +188,7 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -206,7 +207,7 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
 def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
     (tmp_path / "AGENTS.md").write_text("PROJECT-SENTINEL", encoding="utf-8")
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -217,7 +218,7 @@ def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
 
 def test_missing_agents_md_is_skipped(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "hello")
 
     assert final == "done"
@@ -279,7 +280,7 @@ def test_skills_are_listed_and_reloaded_between_runs(tmp_path: Path):
 
 def test_no_skills_directory_adds_no_skill_prompt(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -305,7 +306,7 @@ def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "bridge")
 
     assert (tmp_path / "probe.txt").read_text(encoding="utf-8") == "SENTINEL-A"
@@ -334,7 +335,7 @@ def test_execute_uses_allowlisted_environment_and_working_directory(
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "environment")
 
     assert str(tmp_path) in progress
@@ -365,7 +366,7 @@ def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, progress = _run(agent, "fail")
 
     assert final == "done"
@@ -380,7 +381,7 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "artifact")
 
     assert "-> write_file" in progress
@@ -424,7 +425,7 @@ def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
 
     _, progress = _run(agent, "read")
 
@@ -442,7 +443,7 @@ def test_progress_escapes_terminal_control_characters(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
 
     _, progress = _run(agent, "run")
 
@@ -621,7 +622,7 @@ def test_host_absolute_file_path_is_rejected(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "host path")
 
     assert "virtual paths" in progress.lower() or "not supported" in progress.lower()
@@ -745,7 +746,7 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
             _final("done"),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
@@ -763,7 +764,7 @@ def test_general_purpose_subagent_sees_skills(tmp_path: Path):
             _final("done"),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
@@ -814,7 +815,7 @@ def test_file_tools_have_no_builtin_path_denials(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, progress = _run(agent, "files")
 
     assert final == "done"
@@ -833,7 +834,7 @@ def test_shell_commands_have_no_builtin_denials(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "shell")
 
     assert final == "done"
