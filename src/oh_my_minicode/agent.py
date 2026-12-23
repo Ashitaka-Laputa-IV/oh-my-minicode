@@ -196,7 +196,7 @@ def build_system_prompt(
         )
     elif permission is PermissionMode.TRUSTED_AUTO:
         approval_rules = "当前是 trusted-auto 模式：所有工具调用都会自动批准。"
-    else:
+    elif permission is PermissionMode.STANDARD:
         approval_rules = (
             f"{'、'.join(GATED_TOOLS)} 由外层客户端在执行前处理审批；"
             "交互环境会询问用户，非交互环境会直接拒绝。"
