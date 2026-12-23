@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import (
-    FilesystemPermission,
     HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
@@ -35,8 +34,6 @@ from rich.markup import escape
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
-from oh_my_minicode.middleware import ShellPolicyMiddleware
-from oh_my_minicode.policy import check_command
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -94,10 +91,9 @@ MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 EXECUTE_DESCRIPTION = (
     "在主机上执行 shell 命令，工作目录为工作区根目录。"
     "这不是隔离的沙箱：命令以调用者的权限运行。"
-    "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
-    f"读写取密钥/环境变量、git、{paths.OMN_DIR_NAME}/和提权等会被拒绝。"
-    "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
-    "换一种安全的做法，或让用户手动执行。"
+    "每次执行前都会暂停并等待用户审批；只有用户批准才会运行。"
+    "审批被拒绝时不要重试同一条命令，也不要换工具绕过；"
+    "换一种做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
 )
 
@@ -157,8 +153,7 @@ def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
         default=LocalShellBackend(root_dir=resolved_path, env=shell_env(), inherit_env=False),
         routes={
-            # permissions 不允许和可执行 default 共存，除非所有 permission
-            # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
+            # 文件工具单独走 `/` route，execute 留在默认 backend。
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             paths.LARGE_TOOL_RESULTS_PATH: StateBackend(),
             paths.CONVERSATION_HISTORY_PATH: StateBackend(),
@@ -191,7 +186,7 @@ def build_system_prompt(resolved_path: Path) -> str:
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
         命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
-        {"、".join(GATED_TOOLS)} 由外层客户端在执行前处理审批；交互环境会询问用户，非交互或自动批准模式可能直接执行。
+        {"、".join(GATED_TOOLS)} 由外层客户端在执行前处理审批；交互环境会询问用户，非交互环境会直接拒绝。
         MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。
         工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
         不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
@@ -219,7 +214,6 @@ def build_agent(
         raise ValueError("extra tool names must be unique")
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
-    shell_policy = ShellPolicyMiddleware(resolved_path)
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
     system_prompt = build_system_prompt(resolved_path)
@@ -230,7 +224,7 @@ def build_agent(
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
         "system_prompt": system_prompt,
-        "middleware": [memory, shell_policy],
+        "middleware": [memory],
     }
     if skills is not None:
         subagent["skills"] = skills
@@ -244,42 +238,7 @@ def build_agent(
         system_prompt=system_prompt,
         tools=extra_tools or None,
         backend=backend,
-        permissions=[
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env.example",
-                    "/.env.sample",
-                    "/.env.template",
-                    "/**/.env.example",
-                    "/**/.env.sample",
-                    "/**/.env.template",
-                ],
-                mode="allow",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/**/.env", "/**/.env.*", "/**/.git/**"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/.env.*"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env",
-                    "/.git",
-                    "/.git/**",
-                    paths.OMN_VIRTUAL_PATH,
-                    f"{paths.OMN_VIRTUAL_PATH}/**",
-                ],
-                mode="deny",
-            ),
-        ],
-        middleware=[memory, shell_policy, compact],
+        middleware=[memory, compact],
         skills=skills,
         subagents=[subagent],
         interrupt_on=_approval_gate(extra_tool_names) if use_approval else None,
@@ -529,55 +488,44 @@ def _decisions_for(
             args = {}
 
         display_name = escape(_sanitize_display(name))
-        policy_reason = None
-        if name == "execute":
-            command = args.get("command")
-            if isinstance(command, str):
-                policy_reason = check_command(command, Path("."))
+        if show_actions and decide is not None:
+            console.print(
+                f"[bold yellow]\\[{index}/{len(actions)}][/] "
+                f"[yellow]需要批准：[/][bold]{display_name}[/]"
+            )
+            for line in _format_action(name, args, redactions):
+                console.print(
+                    _sanitize_display(line), style="dim", markup=False
+                )
 
-        if policy_reason is not None:
-            approved = False
-            console.print(f"[red]rejected (policy)[/]: {display_name}")
-            decision = {"type": "reject", "message": policy_reason}
+        result = False if decide is None else decide(action)
+        if not isinstance(result, (bool, str)) or (
+            isinstance(result, str) and not result.strip()
+        ):
+            raise InvalidApprovalRequestError(
+                "approver returned an invalid decision"
+            )
+        approved = result is True
+        reason = result.strip() if isinstance(result, str) else None
+
+        if decide is None:
+            console.print(
+                f"[red]rejected (non-interactive)[/]: {display_name}"
+            )
         else:
-            if show_actions and decide is not None:
-                console.print(
-                    f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                    f"[yellow]需要批准：[/][bold]{display_name}[/]"
-                )
-                for line in _format_action(name, args, redactions):
-                    console.print(
-                        _sanitize_display(line), style="dim", markup=False
-                    )
+            color = "green" if approved else "red"
+            word = "approved" if approved else "rejected"
+            console.print(f"[{color}]{word}[/]: {display_name}")
 
-            result = False if decide is None else decide(action)
-            if not isinstance(result, (bool, str)) or (
-                isinstance(result, str) and not result.strip()
-            ):
-                raise InvalidApprovalRequestError(
-                    "approver returned an invalid decision"
-                )
-            approved = result is True
-            reason = result.strip() if isinstance(result, str) else None
-
-            if decide is None:
-                console.print(
-                    f"[red]rejected (non-interactive)[/]: {display_name}"
-                )
-            else:
-                color = "green" if approved else "red"
-                word = "approved" if approved else "rejected"
-                console.print(f"[{color}]{word}[/]: {display_name}")
-
-            decision = {"type": "approve" if approved else "reject"}
-            if reason is not None:
-                decision["message"] = reason
-            elif decide is None:
-                decision["message"] = (
-                    "Rejected automatically because this session is not "
-                    "interactive. The tool was not executed. Do not retry "
-                    "unless the user asks."
-                )
+        decision = {"type": "approve" if approved else "reject"}
+        if reason is not None:
+            decision["message"] = reason
+        elif decide is None:
+            decision["message"] = (
+                "Rejected automatically because this session is not "
+                "interactive. The tool was not executed. Do not retry "
+                "unless the user asks."
+            )
         decisions.append(decision)
 
     for action, review, decision in zip(actions, configs, decisions):

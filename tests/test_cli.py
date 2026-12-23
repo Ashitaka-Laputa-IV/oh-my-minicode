@@ -495,10 +495,10 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         ".omn/",
         "shell",
         "审批",
-        "策略",
     ):
         assert expected in text
     assert "--yes" not in text
+    assert "策略" not in text
 
 
 def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
