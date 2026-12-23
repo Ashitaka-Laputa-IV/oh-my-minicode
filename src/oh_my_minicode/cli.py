@@ -184,7 +184,7 @@ def _make_decider(
     def decide(_action: dict[str, Any]) -> bool | str:
         try:
             console.print(
-                "批准执行？[y/N]（可输入 n: 原因拒绝） ",
+                "批准执行？[y/N]（其他输入作为拒绝理由） ",
                 end="",
                 markup=False,
                 highlight=False,
@@ -197,10 +197,11 @@ def _make_decider(
         if answer == "":
             raise ApprovalAborted("approval aborted")
         answer = answer.strip()
-        prefix, separator, reason = answer.partition(":")
-        if separator and prefix.strip().casefold() == "n":
-            return reason.strip() or False
-        return answer.casefold() in {"y", "yes"}
+        if answer.casefold() in {"y", "yes"}:
+            return True
+        if answer.casefold() in {"", "n", "no"}:
+            return False
+        return answer
 
     return decide
 

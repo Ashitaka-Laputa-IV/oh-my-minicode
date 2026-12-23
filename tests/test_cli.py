@@ -616,18 +616,28 @@ def test_tty_decider_accepts_yes(
     assert "批准执行？[y/N]" in captured.err
 
 
-def test_tty_decider_rejects_with_reason(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(" N: 请先给出方案，不要修改文件 \n"))
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (" 请先给出方案，不要修改文件 \n", "请先给出方案，不要修改文件"),
+        ("all\n", "all"),
+        ("是\n", "是"),
+    ],
+)
+def test_tty_decider_treats_other_text_as_rejection_reason(
+    answer: str,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
     decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
-    assert decider({"name": "execute", "args": {}}) == "请先给出方案，不要修改文件"
+    assert decider({"name": "execute", "args": {}}) == reason
 
 
-@pytest.mark.parametrize(
-    "answer", ["\n", "n\n", "no\n", "n:\n", "N:  \n", "all\n", "是\n"]
-)
-def test_tty_decider_rejects_other_answers(
+@pytest.mark.parametrize("answer", ["\n", " \n", "n\n", "N\n", "no\n", "NO\n"])
+def test_tty_decider_rejects_without_reason(
     answer: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
