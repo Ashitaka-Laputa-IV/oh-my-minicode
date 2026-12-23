@@ -952,30 +952,26 @@ def test_abandoned_pause_does_not_run_and_next_task_continues(tmp_path: Path):
 
 
 
-def test_policy_denied_execute_skips_approval_and_reports_reason(tmp_path: Path):
+def test_execute_without_policy_requires_approval_for_any_command(tmp_path: Path):
+    marker = tmp_path / "marker.txt"
+    command = "echo ok > marker.txt"
     fake = FakeModel(
-        responses=[_tool_call("execute", {"command": "rm -rf /"}, "c1"), _final()]
+        responses=[_tool_call("execute", {"command": command}, "c1"), _final()]
     )
     agent = build_agent(fake, tmp_path, checkpointer=InMemorySaver())
-    called = False
+    seen: list[str] = []
 
-    def decide(_action: dict[str, Any]) -> bool:
-        nonlocal called
-        called = True
+    def decide(action: dict[str, Any]) -> bool:
+        seen.append(action["args"]["command"])
         return True
 
     final, progress = _run(agent, "execute", decide=decide)
 
     assert final == "done"
-    assert called is False
-    assert "需要批准" not in progress
-    assert "rejected (policy)" in progress
-    tool_messages = [
-        message
-        for message in fake.seen_messages[-1]
-        if isinstance(message, ToolMessage)
-    ]
-    assert any("策略拒绝" in str(message.content) for message in tool_messages)
+    assert seen == [command]
+    assert "需要批准：execute" in progress
+    assert "rejected (policy)" not in progress
+    assert marker.exists()
 
 
 def test_quoted_semicolon_execute_still_requests_approval(tmp_path: Path):

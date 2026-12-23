@@ -79,7 +79,7 @@ Zed 的 `settings.json` 示例（按实际路径替换）：
 
 也可以先安装 `omn`，然后把 `command` 直接设为 `omn`，`args` 只保留 `--acp --path <工作区>`。编辑器传入的 `cwd` 必须等于 `--path`；`additional_directories` 和 ACP 传入的 MCP server 描述符会被忽略，不会连接或写进会话文件。`--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
 
-ACP 模式复用现有工具、shell 策略、文件权限和审批。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具会照常加载；权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。
+ACP 模式复用现有工具和审批。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具会照常加载；权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。
 
 会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。同一工作区只运行一个 ACP server：启动时会在 `<workspace>/.omn/acp.lock` 持有跨进程互斥锁，第二个 `omn --acp` 会报错退出，不会打开 SQLite 或改动已有会话数据；进程正常退出或崩溃后锁由系统自动释放，不同工作区互不影响。
 
@@ -186,13 +186,11 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
+`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。没有内置命令白名单、危险命令规则或文件路径权限；任何命令和文件操作都直接交给对应工具，有副作用的工具调用在执行前暂停等待审批。
 
-文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
+审批是执行前的人工复查点，非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离，也不会阻止已批准的工具调用。
 
-审批是执行前的人工复查点，非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离。
-
-这不是沙箱：允许列表里的 `python`、`uv`、`node`、`git`、`make` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串检查。命令里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`git push` 只允许显式非 main 分支，裸 push、强推和丢弃修改另有检查。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`）。审批只提供执行前的人工确认；需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 

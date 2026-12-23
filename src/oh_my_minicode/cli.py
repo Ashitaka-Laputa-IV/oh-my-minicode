@@ -52,8 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
             f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>-<hash>.sqlite 下，并已被 git 忽略。"
-            "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
-            ".env/.git 由文件权限保护。这不是沙箱。"
+            "execute 工具在主机上以你的权限运行 shell 命令；这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
             "非终端环境默认拒绝。"
             f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具会自动加载，"
