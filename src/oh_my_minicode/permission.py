@@ -1,6 +1,6 @@
-"""权限运行模式与 read-only 工具门禁。"""
+"""三种权限模式的统一决策表与拒绝执行中间件。"""
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection
 from enum import StrEnum
 from typing import Any
 
@@ -10,7 +10,9 @@ from langchain.messages import ToolMessage
 from langchain.tools.tool_node import ToolCallRequest
 from langgraph.types import Command
 
-READ_ONLY_REASON = "read-only 模式拒绝：当前只允许只读文件工具。"
+from oh_my_minicode.constants import GATED_TOOLS
+
+PERMISSION_DENIED_REASON = "权限模式拒绝：当前模式不允许这个工具调用。"
 
 
 class PermissionMode(StrEnum):
@@ -21,27 +23,51 @@ class PermissionMode(StrEnum):
     TRUSTED_AUTO = "trusted-auto"
 
 
-class ReadOnlyMiddleware(AgentMiddleware):
-    """拒绝 shell、文件变更和外部工具，其余工具直接放行。"""
+class PermissionDecision(StrEnum):
+    ALLOW = "allow"
+    ASK = "ask"
+    DENY = "deny"
+
+
+def decide_tool(
+    permission: PermissionMode,
+    tool_name: str,
+    extra_tool_names: Collection[str] = (),
+) -> PermissionDecision:
+    """受控工具含内置副作用工具和额外工具（MCP），其余只读工具放行。"""
+    controlled = tool_name in GATED_TOOLS or tool_name in extra_tool_names
+    if permission is PermissionMode.TRUSTED_AUTO:
+        return PermissionDecision.ALLOW
+    if not controlled:
+        return PermissionDecision.ALLOW
+    if permission is PermissionMode.READ_ONLY:
+        return PermissionDecision.DENY
+    return PermissionDecision.ASK
+
+
+class PermissionMiddleware(AgentMiddleware):
+    """执行统一决策中的 deny；ask 交给 deepagents 内置 HITL，allow 直接放行。"""
 
     trace_policy = TracePolicy(process_inputs=omit_payload)
 
-    def __init__(self, extra_tool_names: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        permission: PermissionMode,
+        extra_tool_names: Collection[str] = (),
+    ) -> None:
         super().__init__()
+        self.permission = permission
         self.extra_tool_names = frozenset(extra_tool_names)
-        self.denied_tools = self.extra_tool_names | {
-            "execute",
-            "write_file",
-            "edit_file",
-            "delete",
-        }
 
     def _rejection(self, request: ToolCallRequest) -> ToolMessage | None:
         name = request.tool_call["name"]
-        if name not in self.denied_tools:
+        if (
+            decide_tool(self.permission, name, self.extra_tool_names)
+            is not PermissionDecision.DENY
+        ):
             return None
         return ToolMessage(
-            content=READ_ONLY_REASON,
+            content=PERMISSION_DENIED_REASON,
             name=name,
             tool_call_id=request.tool_call["id"],
             status="error",

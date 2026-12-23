@@ -7,7 +7,12 @@ from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from oh_my_minicode.agent import build_agent
-from oh_my_minicode.permission import READ_ONLY_REASON, PermissionMode
+from oh_my_minicode.permission import (
+    PERMISSION_DENIED_REASON,
+    PermissionDecision,
+    PermissionMode,
+    decide_tool,
+)
 
 
 def _no_approval(_action: dict[str, Any]) -> bool:
@@ -20,6 +25,29 @@ def test_permission_modes():
         "standard",
         "trusted-auto",
     ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "tool", "extras", "expected"),
+    [
+        (PermissionMode.READ_ONLY, "read_file", (), PermissionDecision.ALLOW),
+        (PermissionMode.READ_ONLY, "execute", (), PermissionDecision.DENY),
+        (PermissionMode.READ_ONLY, "write_file", (), PermissionDecision.DENY),
+        (PermissionMode.READ_ONLY, "srv_tool", ("srv_tool",), PermissionDecision.DENY),
+        (PermissionMode.STANDARD, "read_file", (), PermissionDecision.ALLOW),
+        (PermissionMode.STANDARD, "execute", (), PermissionDecision.ASK),
+        (PermissionMode.STANDARD, "srv_tool", ("srv_tool",), PermissionDecision.ASK),
+        (PermissionMode.TRUSTED_AUTO, "execute", (), PermissionDecision.ALLOW),
+        (PermissionMode.TRUSTED_AUTO, "srv_tool", ("srv_tool",), PermissionDecision.ALLOW),
+    ],
+)
+def test_permission_decision_table(
+    mode: PermissionMode,
+    tool: str,
+    extras: tuple[str, ...],
+    expected: PermissionDecision,
+):
+    assert decide_tool(mode, tool, extras) is expected
 
 
 @pytest.mark.parametrize(
@@ -48,7 +76,7 @@ def test_read_only_denies_side_effect_tools_without_approval(
     final, progress = _run(agent, "probe", decide=_no_approval)
 
     assert final == "done"
-    assert READ_ONLY_REASON in progress
+    assert PERMISSION_DENIED_REASON in progress
     assert not (tmp_path / "execute.txt").exists()
     assert not (tmp_path / "write.txt").exists()
     assert (tmp_path / "existing.txt").read_text(encoding="utf-8") == "old"

@@ -34,7 +34,12 @@ from rich.markup import escape
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
-from oh_my_minicode.permission import PermissionMode, ReadOnlyMiddleware
+from oh_my_minicode.permission import (
+    PermissionDecision,
+    PermissionMiddleware,
+    PermissionMode,
+    decide_tool,
+)
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -121,12 +126,15 @@ class InterruptionRecoveryError(RuntimeError):
 
 
 def _approval_gate(
+    permission: PermissionMode = PermissionMode.STANDARD,
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
-    """生成 deepagents 的 interrupt_on 配置：受控工具只允许批准或拒绝。"""
+    """生成 deepagents 的 interrupt_on 配置：只有 ask 决策进入审批。"""
     return {
         name: {"allowed_decisions": ["approve", "reject"]}
         for name in (*GATED_TOOLS, *extra_tool_names)
+        if decide_tool(permission, name, extra_tool_names)
+        is PermissionDecision.ASK
     }
 
 
@@ -244,11 +252,7 @@ def build_agent(
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
     system_prompt = build_system_prompt(resolved_path, permission=permission)
-    policy_middleware = (
-        [ReadOnlyMiddleware(extra_tool_names)]
-        if permission is PermissionMode.READ_ONLY
-        else []
-    )
+    policy = PermissionMiddleware(permission, extra_tool_names)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
     skills = [paths.SKILLS_PATH] if (resolved_path / "skills").is_dir() else None
@@ -256,7 +260,7 @@ def build_agent(
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
         "system_prompt": system_prompt,
-        "middleware": [memory, *policy_middleware],
+        "middleware": [memory, policy],
     }
     if skills is not None:
         subagent["skills"] = skills
@@ -275,14 +279,13 @@ def build_agent(
         system_prompt=system_prompt,
         tools=extra_tools or None,
         backend=backend,
-        middleware=[memory, compact, *policy_middleware],
+        middleware=[memory, compact, policy],
         skills=skills,
         subagents=[subagent],
         interrupt_on=(
-            _approval_gate(extra_tool_names)
-            if use_approval and permission is PermissionMode.STANDARD
-            else None
-        ),
+            _approval_gate(permission, extra_tool_names) if use_approval else None
+        )
+        or None,
         checkpointer=checkpointer,
         debug=False,
     )
