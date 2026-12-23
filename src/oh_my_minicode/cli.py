@@ -55,12 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
             "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
             ".env/.git 由文件权限保护。这不是沙箱。"
             f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
-            "非终端环境默认拒绝，--yes 自动批准。"
+            "非终端环境默认拒绝。"
             f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具会自动加载，"
             "并和受控工具一样审批。"
             "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
             "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
-            "不能与 --yes/--trace 同用。"
+            "不能与 --trace 同用。"
             "退出码：0 正常结束，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
@@ -78,11 +78,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--trace",
         action="store_true",
         help="用 Tracekit 记录并签名本次运行（默认关闭）。",
-    )
-    parser.add_argument(
-        "--yes",
-        action="store_true",
-        help="自动批准需要审批的工具调用；只对本次运行有效。",
     )
     parser.add_argument(
         "--version",
@@ -173,12 +168,9 @@ def _print_error(console: Console, message: str) -> None:
 
 
 def _make_decider(
-    auto_approve: bool,
     interactive: bool,
     console: Console,
 ) -> Callable[[dict[str, Any]], bool | str] | None:
-    if auto_approve:
-        return lambda _action: True
     if not interactive:
         return None
 
@@ -296,21 +288,18 @@ def main(argv: list[str] | None = None) -> int:
         _print_error(err_console, f"{settings.api_key_env} is not set")
         return 2
 
-    if args.acp:
-        if args.yes:
-            parser.error("--yes cannot be used with --acp")
-        if args.trace:
-            parser.error("--trace cannot be used with --acp")
+    if args.acp and args.trace:
+        parser.error("--trace cannot be used with --acp")
 
     tty = _is_interactive()
     if args.interactive and not tty:
         parser.error("-i/--interactive requires a terminal on stdin and stderr")
-    if not args.acp and not args.yes and not tty:
+    if not args.acp and not tty:
         err_console.print(
-            "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
+            "[dim]非交互环境：需要审批的工具会被拒绝。[/]",
             highlight=False,
         )
-    decide = _make_decider(args.yes, tty, err_console)
+    decide = _make_decider(tty, err_console)
 
     try:
         mcp_tools = load_mcp_tools(path)
@@ -348,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
                     config,
                     redactions=(api_key,),
                     decide=decide,
-                    show_actions=tty and not args.yes,
+                    show_actions=tty,
                     console=out_console,
                     approval_console=err_console,
                 )

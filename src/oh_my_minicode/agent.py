@@ -575,8 +575,8 @@ def _decisions_for(
             elif decide is None:
                 decision["message"] = (
                     "Rejected automatically because this session is not "
-                    "interactive and --yes was not passed. The tool was not "
-                    "executed. Do not retry unless the user asks."
+                    "interactive. The tool was not executed. Do not retry "
+                    "unless the user asks."
                 )
         decisions.append(decision)
 
