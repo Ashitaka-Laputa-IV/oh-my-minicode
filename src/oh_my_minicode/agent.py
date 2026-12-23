@@ -201,7 +201,6 @@ def build_agent(
     extra_tools: Sequence[Any] | None = None,
     permission: PermissionMode = PermissionMode.STANDARD,
     interaction: Interaction = "oneshot",
-    can_approve: bool = False,
 ):
     if permission is PermissionMode.STANDARD and checkpointer is None:
         raise ValueError("approval gate requires a checkpointer")
@@ -219,7 +218,6 @@ def build_agent(
         workspace=resolved_path,
         permission=permission,
         interaction=interaction,
-        can_approve=can_approve,
         has_mcp=bool(extra_tools),
     )
     system_prompt = build_system_prompt(context)
@@ -228,7 +226,6 @@ def build_agent(
             workspace=resolved_path,
             permission=permission,
             interaction="oneshot",
-            can_approve=can_approve,
             role="subagent",
             has_mcp=bool(extra_tools),
         )

@@ -510,7 +510,6 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
     assert len(seen) == 1
     assert seen[0]["extra_tools"] == [tool]
     assert seen[0]["interaction"] == "acp"
-    assert seen[0]["can_approve"] is True
 
 
 def test_serve_rejects_linked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -20,14 +20,12 @@ ALL_CONTEXTS = [
         workspace=Path("C:/workspace"),
         permission=permission,
         interaction=interaction,
-        can_approve=can_approve,
         role=role,
         has_mcp=has_mcp,
     )
-    for permission, interaction, can_approve, role, has_mcp in itertools.product(
+    for permission, interaction, role, has_mcp in itertools.product(
         PermissionMode,
         ("oneshot", "repl", "acp"),
-        (False, True),
         ("main", "subagent"),
         (False, True),
     )
@@ -112,36 +110,22 @@ def test_trusted_auto_prompt_states_auto_approval_and_risk():
     assert "不可撤销" in prompt
 
 
-def test_standard_prompt_with_approval_channel():
+def test_standard_prompt_requires_approval_and_handles_unavailable_approval():
     prompt = build_system_prompt(
         PromptContext(
             workspace=Path("/w"),
             permission=PermissionMode.STANDARD,
             interaction="repl",
-            can_approve=True,
-        )
-    )
-
-    assert "standard 模式" in prompt
-    assert "暂停并请求用户审批" in prompt
-    assert "自动拒绝" not in prompt
-    assert "交互式会话" in prompt
-
-
-def test_standard_prompt_without_approval_channel():
-    prompt = build_system_prompt(
-        PromptContext(
-            workspace=Path("/w"),
-            permission=PermissionMode.STANDARD,
-            can_approve=False,
             has_mcp=True,
         )
     )
 
-    assert "没有可用的审批（非交互环境）" in prompt
-    assert "自动拒绝" in prompt
+    assert "standard 模式" in prompt
     assert "`execute`" in prompt and "MCP 工具" in prompt
-    assert "改用只读工具或其他无需审批的方式" in prompt
+    assert "需要审批" in prompt
+    assert "只有批准才会运行" in prompt
+    assert "没有可用的审批时这些调用会被自动拒绝" in prompt
+    assert "交互式会话" in prompt
 
 
 @pytest.mark.parametrize(
@@ -173,7 +157,6 @@ def test_subagent_prompt_never_asks_user_even_in_interactive_modes(interaction: 
             workspace=Path("/w"),
             permission=PermissionMode.STANDARD,
             interaction=interaction,
-            can_approve=True,
         )
     )
     subagent = build_system_prompt(
@@ -181,7 +164,6 @@ def test_subagent_prompt_never_asks_user_even_in_interactive_modes(interaction: 
             workspace=Path("/w"),
             permission=PermissionMode.STANDARD,
             interaction=interaction,
-            can_approve=True,
             role="subagent",
         )
     )
@@ -215,7 +197,6 @@ def test_repl_subagent_prompt_returned_to_main_does_not_ask_user(tmp_path: Path)
         tmp_path,
         checkpointer=InMemorySaver(),
         interaction="repl",
-        can_approve=True,
     )
     final, _ = _run(agent, "delegate")
 
@@ -277,16 +258,15 @@ def _capture_system(tmp_path: Path, **kwargs: Any) -> str:
     return "\n".join(parts)
 
 
-def test_build_agent_wires_interaction_and_approval_context(tmp_path: Path):
+def test_build_agent_wires_interaction_context(tmp_path: Path):
     system = _capture_system(
         tmp_path,
         permission=PermissionMode.STANDARD,
         interaction="repl",
-        can_approve=True,
     )
 
     assert "standard 模式" in system
-    assert "暂停并请求用户审批" in system
+    assert "需要审批" in system
     assert "当前是交互式会话" in system
 
 

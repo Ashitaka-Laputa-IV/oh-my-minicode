@@ -42,7 +42,6 @@ class PromptContext:
     workspace: Path
     permission: PermissionMode = PermissionMode.STANDARD
     interaction: Interaction = "oneshot"
-    can_approve: bool = False
     role: Role = "main"
     has_mcp: bool = False
 
@@ -146,16 +145,11 @@ def _permission(ctx: PromptContext) -> str:
             "当前是 trusted-auto 模式：所有工具调用都会自动批准，不会询问用户。"
             "命令和文件修改会真实生效且不可撤销，执行前仍要自行确认范围和安全性。"
         )
-    elif ctx.can_approve:
-        mode = (
-            f"当前是 standard 模式：{controlled} 在执行前会暂停并请求用户审批，"
-            "只有批准才会运行；其他工具直接放行。"
-        )
     else:
         mode = (
-            f"当前是 standard 模式且没有可用的审批（非交互环境）：{controlled}"
-            "需要审批，调用会被自动拒绝且不会执行。不要反复尝试受控工具；"
-            "改用只读工具或其他无需审批的方式，或明确报告被阻塞的操作和原因。"
+            f"当前是 standard 模式：{controlled} 在执行前需要审批，"
+            "只有批准才会运行；其他工具直接放行。"
+            "没有可用的审批时这些调用会被自动拒绝，不会执行。"
         )
     if ctx.role == "subagent":
         interaction = (
