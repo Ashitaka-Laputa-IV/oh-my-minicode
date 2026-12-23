@@ -47,11 +47,13 @@ class PromptContext:
 
 
 def _controlled_tools(ctx: PromptContext) -> str:
+    """列出当前模式下的受控工具名称，有 MCP 工具时一并列入。"""
     tools = "、".join(f"`{name}`" for name in GATED_TOOLS)
     return f"{tools} 和 MCP 工具" if ctx.has_mcp else tools
 
 
 def _core() -> str:
+    """角色、目标和工作原则分节。"""
     return (
         "# 角色与目标\n\n"
         "你是 OMN，一个在用户工作区中工作的通用编码代理。"
@@ -67,6 +69,7 @@ def _core() -> str:
 
 
 def _environment(ctx: PromptContext) -> str:
+    """工作区、运行环境和路径语义分节。"""
     shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
     return (
         "# 环境与路径\n\n"
@@ -82,6 +85,7 @@ def _environment(ctx: PromptContext) -> str:
 
 
 def _tools(ctx: PromptContext) -> str:
+    """工具选择、并行边界、子任务委派和 MCP 提示分节。"""
     lines = [
         "# 工具使用",
         "",
@@ -108,6 +112,7 @@ def _tools(ctx: PromptContext) -> str:
 
 
 def _workflow() -> str:
+    """工作流、验证闭环和结束条件分节。"""
     return (
         "# 工作流与验证\n\n"
         "- 先理解需求和现状：读相关代码、项目规则和现有测试，确认修改点再动手。\n"
@@ -121,6 +126,7 @@ def _workflow() -> str:
 
 
 def _failures() -> str:
+    """命令、权限、审批和环境失败的处理规则分节。"""
     return (
         "# 失败与拒绝\n\n"
         "- 命令或测试失败：读错误输出，诊断原因，修正后重试；不要因为一次失败就结束。\n"
@@ -133,6 +139,7 @@ def _failures() -> str:
 
 
 def _permission(ctx: PromptContext) -> str:
+    """按权限模式、角色和交互方式渲染权限与交互分节。"""
     controlled = _controlled_tools(ctx)
     if ctx.permission is PermissionMode.READ_ONLY:
         mode = (
@@ -175,6 +182,7 @@ def _permission(ctx: PromptContext) -> str:
 
 
 def _repository_rules() -> str:
+    """仓库指令与系统规则的优先级分节。"""
     return (
         "# 仓库指令\n\n"
         "- `AGENTS.md` 等仓库记忆是项目约定；与用户当前请求、本系统提示或权限模式冲突时，"
@@ -183,6 +191,7 @@ def _repository_rules() -> str:
 
 
 def _output() -> str:
+    """最终回答的必备内容和格式分节。"""
     return (
         "# 最终回答\n\n"
         "结论先行、简洁自包含（用户可能看不到中间的工具过程）：\n\n"
