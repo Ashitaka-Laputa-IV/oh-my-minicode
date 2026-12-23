@@ -34,6 +34,7 @@ from rich.markup import escape
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import GATED_TOOLS
+from oh_my_minicode.permission import PermissionMode, ReadOnlyMiddleware
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -95,6 +96,11 @@ EXECUTE_DESCRIPTION = (
     "审批被拒绝时不要重试同一条命令，也不要换工具绕过；"
     "换一种做法，或让用户手动执行。"
     "请使用主机路径或相对于工作区根目录的路径。"
+)
+
+READ_ONLY_EXECUTE_DESCRIPTION = (
+    "read-only 模式已禁用 shell 执行。任何 execute 调用都会被直接拒绝，"
+    "不会进入审批；请改用只读文件工具，不要重试或换工具绕过。"
 )
 
 
@@ -169,8 +175,25 @@ def build_memory(backend: CompositeBackend) -> MemoryMiddleware:
     )
 
 
-def build_system_prompt(resolved_path: Path) -> str:
+def build_system_prompt(
+    resolved_path: Path,
+    *,
+    permission: PermissionMode = PermissionMode.STANDARD,
+) -> str:
     shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
+    if permission is PermissionMode.READ_ONLY:
+        approval_rules = (
+            "当前是 read-only 模式：只允许只读文件工具；execute、写/改/删和 "
+            "MCP 工具都会被直接拒绝，不会进入审批。"
+        )
+    elif permission is PermissionMode.TRUSTED_AUTO:
+        approval_rules = "当前是 trusted-auto 模式：所有工具调用都会自动批准。"
+    else:
+        approval_rules = (
+            f"{'、'.join(GATED_TOOLS)} 由外层客户端在执行前处理审批；"
+            "交互环境会询问用户，非交互环境会直接拒绝。"
+            "MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。"
+        )
     return textwrap.dedent(
         f"""\
         你是一个最小的单次运行编码代理。
@@ -186,8 +209,7 @@ def build_system_prompt(resolved_path: Path) -> str:
         - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
 
         命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
-        {"、".join(GATED_TOOLS)} 由外层客户端在执行前处理审批；交互环境会询问用户，非交互环境会直接拒绝。
-        MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。
+        {approval_rules}
         工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
         不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
         当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
@@ -203,8 +225,13 @@ def build_agent(
     *,
     use_approval: bool = True,
     extra_tools: Sequence[Any] | None = None,
+    permission: PermissionMode = PermissionMode.STANDARD,
 ):
-    if use_approval and checkpointer is None:
+    if (
+        use_approval
+        and permission is PermissionMode.STANDARD
+        and checkpointer is None
+    ):
         raise ValueError("approval gate requires a checkpointer")
     extra_tools = list(extra_tools or ())
     extra_tool_names = [str(getattr(tool, "name", "")) for tool in extra_tools]
@@ -216,7 +243,12 @@ def build_agent(
     memory = build_memory(backend)
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
-    system_prompt = build_system_prompt(resolved_path)
+    system_prompt = build_system_prompt(resolved_path, permission=permission)
+    policy_middleware = (
+        [ReadOnlyMiddleware(extra_tool_names)]
+        if permission is PermissionMode.READ_ONLY
+        else []
+    )
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
     skills = [paths.SKILLS_PATH] if (resolved_path / "skills").is_dir() else None
@@ -224,24 +256,33 @@ def build_agent(
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
         "system_prompt": system_prompt,
-        "middleware": [memory],
+        "middleware": [memory, *policy_middleware],
     }
     if skills is not None:
         subagent["skills"] = skills
     # ChatLiteLLM 上报的 ls_provider 是 `litellm`，deepagents 按它匹配 profile。
+    execute_description = (
+        READ_ONLY_EXECUTE_DESCRIPTION
+        if permission is PermissionMode.READ_ONLY
+        else EXECUTE_DESCRIPTION
+    )
     register_harness_profile(
         "litellm",
-        HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
+        HarnessProfile(tool_description_overrides={"execute": execute_description}),
     )
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
         tools=extra_tools or None,
         backend=backend,
-        middleware=[memory, compact],
+        middleware=[memory, compact, *policy_middleware],
         skills=skills,
         subagents=[subagent],
-        interrupt_on=_approval_gate(extra_tool_names) if use_approval else None,
+        interrupt_on=(
+            _approval_gate(extra_tool_names)
+            if use_approval and permission is PermissionMode.STANDARD
+            else None
+        ),
         checkpointer=checkpointer,
         debug=False,
     )
