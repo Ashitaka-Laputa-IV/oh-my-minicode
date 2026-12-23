@@ -231,15 +231,10 @@ def build_agent(
     resolved_path: Path,
     checkpointer: Any = None,
     *,
-    use_approval: bool = True,
     extra_tools: Sequence[Any] | None = None,
     permission: PermissionMode = PermissionMode.STANDARD,
 ):
-    if (
-        use_approval
-        and permission is PermissionMode.STANDARD
-        and checkpointer is None
-    ):
+    if permission is PermissionMode.STANDARD and checkpointer is None:
         raise ValueError("approval gate requires a checkpointer")
     extra_tools = list(extra_tools or ())
     extra_tool_names = [str(getattr(tool, "name", "")) for tool in extra_tools]
@@ -282,10 +277,7 @@ def build_agent(
         middleware=[memory, compact, policy],
         skills=skills,
         subagents=[subagent],
-        interrupt_on=(
-            _approval_gate(permission, extra_tool_names) if use_approval else None
-        )
-        or None,
+        interrupt_on=_approval_gate(permission, extra_tool_names) or None,
         checkpointer=checkpointer,
         debug=False,
     )

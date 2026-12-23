@@ -22,6 +22,7 @@ from oh_my_minicode.agent import (
     build_checkpointer,
 )
 from oh_my_minicode.mcp import load_mcp_tools
+from oh_my_minicode.permission import PermissionMode
 
 
 def test_build_agent_gates_side_effect_tools(tmp_path: Path):
@@ -113,7 +114,7 @@ def test_mcp_elicitation_is_declined_through_tool(
         fake,
         tmp_path,
         checkpointer=InMemorySaver(),
-        use_approval=False,
+        permission=PermissionMode.TRUSTED_AUTO,
         extra_tools=load_mcp_tools(tmp_path),
     )
 
@@ -136,7 +137,7 @@ def test_build_agent_requires_checkpointer_when_gate_is_on(tmp_path: Path):
     with pytest.raises(ValueError, match="checkpointer"):
         build_agent(fake, tmp_path)
 
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     assert "HumanInTheLoopMiddleware.after_model" not in agent.get_graph().nodes
 
 
