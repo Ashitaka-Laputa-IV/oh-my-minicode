@@ -1,10 +1,8 @@
 import hashlib
 import json
 import os
-import platform
 import re
 import sys
-import textwrap
 import unicodedata
 import uuid
 from collections.abc import Callable, Generator, Sequence
@@ -33,12 +31,23 @@ from rich.markup import escape
 
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
-from oh_my_minicode.constants import GATED_TOOLS
+from oh_my_minicode.constants import (
+    EXECUTE_MAX_OUTPUT_BYTES,
+    EXECUTE_TIMEOUT_SECONDS,
+    GATED_TOOLS,
+)
 from oh_my_minicode.permission import (
     PermissionDecision,
     PermissionMiddleware,
     PermissionMode,
     decide_tool,
+)
+from oh_my_minicode.prompts import (
+    EXECUTE_DESCRIPTION,
+    READ_ONLY_EXECUTE_DESCRIPTION,
+    Interaction,
+    PromptContext,
+    build_system_prompt,
 )
 
 ARG_LIMIT = 160
@@ -94,18 +103,13 @@ SHELL_ENV_ALLOWLIST = {
 
 MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 
-EXECUTE_DESCRIPTION = (
-    "在主机上执行 shell 命令，工作目录为工作区根目录。"
-    "这不是隔离的沙箱：命令以调用者的权限运行。"
-    "每次执行前都会暂停并等待用户审批；只有用户批准才会运行。"
-    "审批被拒绝时不要重试同一条命令，也不要换工具绕过；"
-    "换一种做法，或让用户手动执行。"
-    "请使用主机路径或相对于工作区根目录的路径。"
+AUTO_REJECT_MESSAGE = (
+    "当前会话没有可用的审批（非交互环境），这个工具调用被自动拒绝，未执行。"
+    "不要原样重试；改用无需审批的方式，或向用户说明被阻塞的操作和原因。"
 )
-
-READ_ONLY_EXECUTE_DESCRIPTION = (
-    "read-only 模式已禁用 shell 执行。任何 execute 调用都会被直接拒绝，"
-    "不会进入审批；请改用只读文件工具，不要重试或换工具绕过。"
+USER_REJECT_MESSAGE = (
+    "用户拒绝了这次工具调用，未执行。不要原样重试或绕过；"
+    "调整方案，或询问用户下一步。"
 )
 
 
@@ -165,7 +169,13 @@ def shell_env() -> dict[str, str]:
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
-        default=LocalShellBackend(root_dir=resolved_path, env=shell_env(), inherit_env=False),
+        default=LocalShellBackend(
+            root_dir=resolved_path,
+            env=shell_env(),
+            inherit_env=False,
+            timeout=EXECUTE_TIMEOUT_SECONDS,
+            max_output_bytes=EXECUTE_MAX_OUTPUT_BYTES,
+        ),
         routes={
             # 文件工具单独走 `/` route，execute 留在默认 backend。
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
@@ -183,49 +193,6 @@ def build_memory(backend: CompositeBackend) -> MemoryMiddleware:
     )
 
 
-def build_system_prompt(
-    resolved_path: Path,
-    *,
-    permission: PermissionMode = PermissionMode.STANDARD,
-) -> str:
-    shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
-    if permission is PermissionMode.READ_ONLY:
-        approval_rules = (
-            "当前是 read-only 模式：只允许只读文件工具；execute、写/改/删和 "
-            "MCP 工具都会被直接拒绝，不会进入审批。"
-        )
-    elif permission is PermissionMode.TRUSTED_AUTO:
-        approval_rules = "当前是 trusted-auto 模式：所有工具调用都会自动批准。"
-    elif permission is PermissionMode.STANDARD:
-        approval_rules = (
-            f"{'、'.join(GATED_TOOLS)} 由外层客户端在执行前处理审批；"
-            "交互环境会询问用户，非交互环境会直接拒绝。"
-            "MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。"
-        )
-    return textwrap.dedent(
-        f"""\
-        你是一个最小的单次运行编码代理。
-
-        工作区根目录是 {resolved_path}。
-        你运行在 {platform.system()} ({sys.platform}) 上；命令使用 {shell}。
-
-        文件工具：
-        - 只接受以 `/` 开头的虚拟工作区路径。
-        - 例如 `/src/app.py` 表示 {resolved_path / 'src' / 'app.py'}。
-        - 不要把 `C:\\Users\\...` 这类宿主绝对路径传给文件工具；它们会被拒绝。
-        - 调用文件工具时必须显式给出路径：`ls`/`read_file` 给完整路径，`glob`/`grep` 的 `path` 不能省略，根目录写 `/`；不要依赖默认值。
-        - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
-
-        命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
-        {approval_rules}
-        工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
-        不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
-        当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
-        直接开始工作，最后给出简洁的最终答案。
-        """
-    )
-
-
 def build_agent(
     model: ChatLiteLLM,
     resolved_path: Path,
@@ -233,6 +200,8 @@ def build_agent(
     *,
     extra_tools: Sequence[Any] | None = None,
     permission: PermissionMode = PermissionMode.STANDARD,
+    interaction: Interaction = "oneshot",
+    can_approve: bool = False,
 ):
     if permission is PermissionMode.STANDARD and checkpointer is None:
         raise ValueError("approval gate requires a checkpointer")
@@ -246,7 +215,24 @@ def build_agent(
     memory = build_memory(backend)
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
-    system_prompt = build_system_prompt(resolved_path, permission=permission)
+    context = PromptContext(
+        workspace=resolved_path,
+        permission=permission,
+        interaction=interaction,
+        can_approve=can_approve,
+        has_mcp=bool(extra_tools),
+    )
+    system_prompt = build_system_prompt(context)
+    subagent_prompt = build_system_prompt(
+        PromptContext(
+            workspace=resolved_path,
+            permission=permission,
+            interaction="oneshot",
+            can_approve=can_approve,
+            role="subagent",
+            has_mcp=bool(extra_tools),
+        )
+    )
     policy = PermissionMiddleware(permission, extra_tool_names)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
@@ -254,7 +240,7 @@ def build_agent(
     subagent = {
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
-        "system_prompt": system_prompt,
+        "system_prompt": subagent_prompt,
         "middleware": [memory, policy],
     }
     if skills is not None:
@@ -557,11 +543,9 @@ def _decisions_for(
         if reason is not None:
             decision["message"] = reason
         elif decide is None:
-            decision["message"] = (
-                "Rejected automatically because this session is not "
-                "interactive. The tool was not executed. Do not retry "
-                "unless the user asks."
-            )
+            decision["message"] = AUTO_REJECT_MESSAGE
+        elif not approved:
+            decision["message"] = USER_REJECT_MESSAGE
         decisions.append(decision)
 
     for action, review, decision in zip(actions, configs, decisions):

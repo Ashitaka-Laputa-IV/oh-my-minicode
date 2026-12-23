@@ -12,7 +12,10 @@ from langgraph.types import Command
 
 from oh_my_minicode.constants import GATED_TOOLS
 
-PERMISSION_DENIED_REASON = "权限模式拒绝：当前模式不允许这个工具调用。"
+PERMISSION_DENIED_REASON = (
+    "权限模式拒绝：当前模式不允许这个工具调用，未执行。"
+    "不要重试或换工具绕过；改用当前模式允许的方式，或向用户说明被阻塞的操作。"
+)
 
 
 class PermissionMode(StrEnum):

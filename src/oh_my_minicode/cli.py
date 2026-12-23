@@ -348,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
                 checkpointer=checkpointer,
                 extra_tools=mcp_tools,
                 permission=args.permission,
+                interaction="repl" if args.interactive else "oneshot",
+                can_approve=tty,
             )
 
             def run_turn(task: str) -> str:

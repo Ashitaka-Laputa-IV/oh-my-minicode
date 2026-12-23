@@ -82,11 +82,15 @@ def _install_stubs(
         checkpointer: object = None,
         extra_tools: object = None,
         permission: PermissionMode = PermissionMode.STANDARD,
+        interaction: str = "oneshot",
+        can_approve: bool = False,
     ):
         recorded["agent_path"] = path
         recorded["checkpointer"] = checkpointer
         recorded["extra_tools"] = extra_tools
         recorded["permission"] = permission
+        recorded["interaction"] = interaction
+        recorded["can_approve"] = can_approve
         return "agent"
 
     def fake_load_mcp_tools(path: Path):
@@ -207,6 +211,8 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
     assert recorded["permission"] is PermissionMode.STANDARD
+    assert recorded["interaction"] == "oneshot"
+    assert recorded["can_approve"] is False
     assert recorded["console"] is not None
     assert recorded["checkpointer"] is recorded["saver"]
     assert recorded["checkpointer_session"] == "custom"
@@ -711,6 +717,8 @@ def test_interactive_main_wires_decider_and_actions(
     assert callable(decide)
     assert decide({"name": "execute", "args": {}}) is True
     assert recorded["show_actions"] is True
+    assert recorded["interaction"] == "oneshot"
+    assert recorded["can_approve"] is True
     captured = capsys.readouterr()
     assert "final" in captured.out
     assert "批准执行？[y/N]" in captured.err
@@ -963,6 +971,8 @@ def test_interactive_main_runs_repl(
     assert recorded["task"] == "hello"
     assert recorded["deleted_thread"] == "s"
     assert recorded["show_actions"] is True
+    assert recorded["interaction"] == "repl"
+    assert recorded["can_approve"] is True
     assert "final" in capsys.readouterr().out
 
 
