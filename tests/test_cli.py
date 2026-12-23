@@ -491,7 +491,6 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "--path",
         "--session",
         "--trace",
-        "--yes",
         "OPENCODE_GO_API_KEY",
         ".omn/",
         "shell",
@@ -499,6 +498,16 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "策略",
     ):
         assert expected in text
+    assert "--yes" not in text
+
+
+def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _install_stubs(monkeypatch)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
+
+    assert exc.value.code == 2
 
 
 def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -549,18 +558,6 @@ def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
     assert recorded["checkpointer_session"] == "default"
 
 
-def test_yes_flag_auto_approves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    recorded = _install_stubs(monkeypatch)
-
-    code = cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
-
-    assert code == 0
-    decide = recorded["decide"]
-    assert callable(decide)
-    assert decide({"name": "execute", "args": {}}) is True
-    assert recorded["show_actions"] is False
-
-
 class FakeInput:
     def __init__(self, value: str | None = None, error: Exception | None = None):
         self.value = value
@@ -595,12 +592,8 @@ def test_interactive_requires_stdin_and_stderr_tty(
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
     console = cli._make_console(io.StringIO())
-    decider = cli._make_decider(False, False, console)
+    decider = cli._make_decider(False, console)
     assert decider is None
-
-    auto = cli._make_decider(True, False, console)
-    assert auto is not None
-    assert auto({"name": "execute", "args": {}}) is True
 
 
 @pytest.mark.parametrize("answer", ["y\n", "yes\n", "Y\n", " yes \n"])
@@ -610,7 +603,7 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
@@ -620,7 +613,7 @@ def test_tty_decider_accepts_yes(
 
 def test_tty_decider_rejects_with_reason(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(" N: 请先给出方案，不要修改文件 \n"))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) == "请先给出方案，不要修改文件"
@@ -634,7 +627,7 @@ def test_tty_decider_rejects_other_answers(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -642,7 +635,7 @@ def test_tty_decider_rejects_other_answers(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -651,7 +644,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -685,7 +678,7 @@ def test_non_tty_prints_startup_notice(
     captured = capsys.readouterr()
     assert code == 0
     assert "非交互环境" in captured.err
-    assert " --yes " in captured.err
+    assert "--yes" not in captured.err
 
 
 def test_interactive_main_wires_decider_and_actions(
@@ -1028,15 +1021,11 @@ def test_acp_is_mutually_exclusive_with_task_and_interactive(
     assert exc.value.code == 2
 
 
-def test_acp_rejects_yes_and_trace(
+def test_acp_rejects_trace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
-
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["--acp", "--path", str(tmp_path), "--yes"])
-    assert exc.value.code == 2
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--acp", "--path", str(tmp_path), "--trace"])
