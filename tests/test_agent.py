@@ -834,9 +834,8 @@ def test_shell_commands_have_no_builtin_denials(tmp_path: Path):
         ]
     )
     agent = build_agent(fake, tmp_path, use_approval=False)
-    final, progress = _run(agent, "shell")
+    final, _ = _run(agent, "shell")
 
     assert final == "done"
-    assert "策略拒绝" not in progress
     assert (tmp_path / "marker.txt").exists()
 

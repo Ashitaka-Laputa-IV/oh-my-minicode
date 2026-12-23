@@ -186,7 +186,7 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。没有内置命令白名单、危险命令规则或文件路径权限；任何命令和文件操作都直接交给对应工具，有副作用的工具调用在执行前暂停等待审批。
+`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。没有内置命令限制、危险命令规则或文件路径权限；任何命令和文件操作都直接交给对应工具，有副作用的工具调用在执行前暂停等待审批。
 
 审批是执行前的人工复查点，非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离，也不会阻止已批准的工具调用。
 

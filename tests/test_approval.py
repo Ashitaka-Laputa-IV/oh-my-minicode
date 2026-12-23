@@ -952,7 +952,7 @@ def test_abandoned_pause_does_not_run_and_next_task_continues(tmp_path: Path):
 
 
 
-def test_execute_without_policy_requires_approval_for_any_command(tmp_path: Path):
+def test_execute_requires_approval_for_any_command(tmp_path: Path):
     marker = tmp_path / "marker.txt"
     command = "echo ok > marker.txt"
     fake = FakeModel(
@@ -970,7 +970,6 @@ def test_execute_without_policy_requires_approval_for_any_command(tmp_path: Path
     assert final == "done"
     assert seen == [command]
     assert "需要批准：execute" in progress
-    assert "rejected (policy)" not in progress
     assert marker.exists()
 
 
