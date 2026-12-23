@@ -189,11 +189,11 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 `execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。执行前会经过 `ShellPolicyMiddleware`：先按 dcode 的规则拒绝命令替换、重定向、变量展开、后台执行和换行，再检查每个子命令的首 token 是否在固定允许列表里。不在列表的命令一律拒绝，所以 `rm`、`del`、`Remove-Item`、`type`、`printenv`、`set`、`sudo`、磁盘/关机和 shell 嵌套都不可用；删除和读取请用文件工具。拒绝作为 `ToolMessage(status="error")` 返回，agent 可以换一种做法或说明限制。
 
-文件工具另有一层最小的 `FilesystemPermission`：根目录和子目录里的 `.env`/`.env.*`/`.git` 读取会被拒绝，根目录 `.env`/`.git` 的写入和 `delete("/")` 也会被拒绝；`.env.example` 等模板放行。`.env.*` 的写入/删除仍未拦，其他密钥文件仍可能被读取。
+文件工具使用与 shell 策略共享的敏感路径定义：`.env`/`.env.*`（`.env.example`、`.env.sample`、`.env.template` 精确放行）、`.git`、`.omn`、`.pem`、`id_rsa`/`id_ed25519`/`id_ecdsa`、`.ssh`、`.aws`、`.config/gh-apps`、`.netrc`、`.npmrc`、`credentials*.json`、`token.js` 等路径在根目录和嵌套位置都会拒绝 `read_file`/`write_file`/`edit_file`/`delete`。删除普通目录（如 `/build`）允许，但子树包含敏感路径时整次删除被拒绝。
 
 审批是执行前的人工复查点；`--yes` 会跳过复查，非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离。
 
-这不是沙箱：允许列表里的 `python`、`uv`、`node`、`git`、`make` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串检查。命令里出现 `.env`、`.pem`、`token.js`、`.git` 等路径时会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`git push` 只允许显式非 main 分支，裸 push、强推和丢弃修改另有检查。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
+`omn` 不是沙箱：允许列表里的 `python`、`uv`、`node`、`git`、`make` 仍可执行任意代码；嵌套 shell、解释器和脚本可以绕过字符串检查。命令里出现 `.env`、`.pem`、`token.js`、`.git`、`.omn` 等路径时会被拒绝，即使只是搜索或提交信息，这是有意的保守误报。`git status`/`git diff` 等只读 git 操作允许；高风险 git 操作（向 main/master 推送、裸 push、强推、丢弃未提交修改、合并 PR 等）会被拒绝，`git push` 只允许显式非 main 分支。`write_file` 写入的脚本仍可能被 `execute` 运行。规则固定在代码里，没有 CLI 开关。需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 
