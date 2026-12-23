@@ -139,6 +139,7 @@ def build_acp_server(
             checkpointer=saver,
             extra_tools=extra_tools,
             permission=permission,
+            interaction="acp",
         )
 
     return OmnAcpServer(graph_factory, workspace=workspace)

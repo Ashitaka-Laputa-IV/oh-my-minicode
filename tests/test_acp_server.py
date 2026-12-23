@@ -488,7 +488,7 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
     seen: list[Any] = []
 
     def recording_build_agent(*args: Any, **kwargs: Any) -> object:
-        seen.append(kwargs.get("extra_tools"))
+        seen.append(kwargs)
         return real_build_agent(*args, **kwargs)
 
     monkeypatch.setattr(acp_server, "build_agent", recording_build_agent)
@@ -507,7 +507,9 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
 
     asyncio.run(scenario())
 
-    assert seen == [[tool]]
+    assert len(seen) == 1
+    assert seen[0]["extra_tools"] == [tool]
+    assert seen[0]["interaction"] == "acp"
 
 
 def test_serve_rejects_linked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

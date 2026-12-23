@@ -31,6 +31,7 @@ from oh_my_minicode.agent import (
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
+from oh_my_minicode.constants import EXECUTE_MAX_OUTPUT_BYTES, EXECUTE_TIMEOUT_SECONDS
 from oh_my_minicode.permission import PermissionMode
 
 
@@ -179,11 +180,12 @@ def test_execute_description_describes_host_shell(tmp_path: Path):
     _run(agent, "hello")
 
     execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
-    description = _tool_description(execute).lower()
-    assert "主机" in description
+    description = _tool_description(execute)
+    assert "宿主" in description
     assert "不是隔离的沙箱" in description
-    assert "审批" in description
-    assert "不要重试" in description
+    assert "新的 shell" in description
+    assert str(EXECUTE_TIMEOUT_SECONDS) in description
+    assert str(EXECUTE_MAX_OUTPUT_BYTES) in description
 
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
@@ -193,12 +195,13 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
 
     system = _system_text(fake.seen_messages[0])
     assert str(tmp_path) in system
-    assert "非交互" in system
-    assert "审批" in system
-    assert "不要重试" in system
-    assert "/src/app.py" in system
+    assert "通用编码代理" in system
+    assert "trusted-auto" in system
+    assert "不要向用户提问" in system
+    assert "验证" in system
+    assert "虚拟工作区路径" in system
     assert "宿主绝对路径" in system
-    assert "glob`/`grep" in system or ("glob" in system and "不能省略" in system)
+    assert "glob" in system and "不能省略" in system
     assert "api 密钥" in system.lower()
     assert platform.system() in system or sys.platform in system
     assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
@@ -752,7 +755,8 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
     assert final == "done"
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
-    assert "非交互" in subagent_system
+    assert "通用编码代理" in subagent_system
+    assert "`task` 子代理" not in subagent_system
 
 
 def test_general_purpose_subagent_sees_skills(tmp_path: Path):

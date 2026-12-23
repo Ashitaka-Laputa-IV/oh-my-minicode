@@ -13,7 +13,9 @@ from rich.console import Console
 
 from oh_my_minicode import mcp
 from oh_my_minicode.agent import (
+    AUTO_REJECT_MESSAGE,
     GATED_TOOLS,
+    USER_REJECT_MESSAGE,
     ApprovalAborted,
     InvalidApprovalRequestError,
     _build_resume,
@@ -171,7 +173,7 @@ def test_each_gated_tool_pauses(tmp_path: Path, name: str, args: dict[str, Any])
         if isinstance(message, ToolMessage)
     ]
     assert any(
-        "not executed" in str(message.content) for message in tool_messages
+        USER_REJECT_MESSAGE in str(message.content) for message in tool_messages
     )
 
 
@@ -281,7 +283,7 @@ def test_run_rejects_without_approver(tmp_path: Path):
         if isinstance(message, ToolMessage)
     ]
     assert any(
-        "not interactive" in str(message.content) for message in tool_messages
+        AUTO_REJECT_MESSAGE in str(message.content) for message in tool_messages
     )
 
 
@@ -429,7 +431,9 @@ def test_run_collects_multiple_interrupts_and_uses_id_map():
     assert isinstance(agent.inputs[1], Command)
     assert agent.inputs[1].resume == {
         "0" * 32: {"decisions": [{"type": "approve"}]},
-        "1" * 32: {"decisions": [{"type": "reject"}]},
+        "1" * 32: {
+            "decisions": [{"type": "reject", "message": USER_REJECT_MESSAGE}]
+        },
     }
 
 
