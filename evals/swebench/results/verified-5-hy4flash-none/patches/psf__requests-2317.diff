@@ -1,0 +1,49 @@
+diff --git a/requests/sessions.py b/requests/sessions.py
+index d701ff2e..dfce7cf9 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -13,7 +13,7 @@ from collections import Mapping
+ from datetime import datetime
+ 
+ from .auth import _basic_auth_str
+-from .compat import cookielib, OrderedDict, urljoin, urlparse, builtin_str
++from .compat import cookielib, OrderedDict, urljoin, urlparse
+ from .cookies import (
+     cookiejar_from_dict, extract_cookies_to_jar, RequestsCookieJar, merge_cookies)
+ from .models import Request, PreparedRequest, DEFAULT_REDIRECT_LIMIT
+@@ -425,7 +425,7 @@ class Session(SessionRedirectMixin):
+             If Tuple, ('cert', 'key') pair.
+         """
+ 
+-        method = builtin_str(method)
++        method = to_native_string(method)
+ 
+         # Create the Request.
+         req = Request(
+diff --git a/test_requests.py b/test_requests.py
+index 467c5bc6..a5495991 100755
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -597,6 +597,22 @@ class RequestsTestCase(unittest.TestCase):
+         prep = s.prepare_request(req)
+         assert prep.url == "https://httpbin.org/"
+ 
++    def test_request_with_bytestring_method(self):
++        s = requests.Session()
++
++        prepared = []
++        def fake_send(prep, **kwargs):
++            prepared.append(prep)
++            response = requests.Response()
++            response.status_code = 200
++            response.request = prep
++            return response
++
++        s.send = fake_send
++        s.request(b'GET', httpbin('get'))
++
++        assert prepared[0].method == 'GET'
++
+     def test_links(self):
+         r = requests.Response()
+         r.headers = {

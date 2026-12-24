@@ -1,0 +1,93 @@
+diff --git a/changelog/7571.bugfix.rst b/changelog/7571.bugfix.rst
+new file mode 100644
+index 000000000..f5c7a1633
+--- /dev/null
++++ b/changelog/7571.bugfix.rst
+@@ -0,0 +1,2 @@
++Fix ``caplog.set_level`` not restoring the level of the log handler at the end
++of the test.
+diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py
+index 11031f2f2..3c56f8c37 100644
+--- a/src/_pytest/logging.py
++++ b/src/_pytest/logging.py
+@@ -346,6 +346,7 @@ class LogCaptureFixture:
+         self._item = item
+         # dict of log name -> log level
+         self._initial_logger_levels = {}  # type: Dict[Optional[str], int]
++        self._initial_handler_level = None  # type: Optional[int]
+ 
+     def _finalize(self) -> None:
+         """Finalizes the fixture.
+@@ -356,6 +357,8 @@ class LogCaptureFixture:
+         for logger_name, level in self._initial_logger_levels.items():
+             logger = logging.getLogger(logger_name)
+             logger.setLevel(level)
++        if self._initial_handler_level is not None:
++            self.handler.setLevel(self._initial_handler_level)
+ 
+     @property
+     def handler(self) -> LogCaptureHandler:
+@@ -433,6 +436,8 @@ class LogCaptureFixture:
+         logger_obj = logging.getLogger(logger)
+         # save the original log-level to restore it during teardown
+         self._initial_logger_levels.setdefault(logger, logger_obj.level)
++        if self._initial_handler_level is None:
++            self._initial_handler_level = self.handler.level
+         logger_obj.setLevel(level)
+         self.handler.setLevel(level)
+ 
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index da5303302..f0099b2f0 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -50,6 +50,50 @@ def test_change_level_undo(testdir):
+     result.stdout.no_fnmatch_line("*log from test2*")
+ 
+ 
++def test_change_level_handler_level_undo(testdir):
++    """Ensure that the handler level set by 'set_level' is undone after the
++    end of the test."""
++    testdir.makepyfile(
++        """
++        import logging
++
++        def test1(caplog):
++            assert caplog.handler.level == logging.NOTSET
++            caplog.set_level(logging.INFO)
++
++        def test2(caplog):
++            assert caplog.handler.level == logging.NOTSET
++    """
++    )
++    result = testdir.runpytest()
++    result.stdout.fnmatch_lines(["*2 passed*"])
++
++
++def test_change_level_with_log_level_handler_level_undo(testdir):
++    """Ensure that the handler level is restored to the configured log level
++    after the test."""
++    testdir.makepyfile(
++        """
++        import logging
++
++        def test1(caplog):
++            assert caplog.handler.level == logging.WARNING
++            caplog.set_level(logging.DEBUG)
++
++        def test2(caplog):
++            assert caplog.handler.level == logging.WARNING
++    """
++    )
++    testdir.makeini(
++        """
++        [pytest]
++        log_level=WARNING
++    """
++    )
++    result = testdir.runpytest()
++    result.stdout.fnmatch_lines(["*2 passed*"])
++
++
+ def test_with_statement(caplog):
+     with caplog.at_level(logging.INFO):
+         logger.debug("handler DEBUG level")

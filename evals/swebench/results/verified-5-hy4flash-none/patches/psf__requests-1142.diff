@@ -1,0 +1,44 @@
+diff --git a/requests/models.py b/requests/models.py
+index 99260453..8d4acf35 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -386,13 +386,14 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+         self.body = body
+ 
+     def prepare_content_length(self, body):
+-        self.headers['Content-Length'] = '0'
+         if hasattr(body, 'seek') and hasattr(body, 'tell'):
+             body.seek(0, 2)
+             self.headers['Content-Length'] = str(body.tell())
+             body.seek(0, 0)
+         elif body is not None:
+             self.headers['Content-Length'] = str(len(body))
++        else:
++            self.headers.pop('Content-Length', None)
+ 
+     def prepare_auth(self, auth):
+         """Prepares the given HTTP auth data."""
+diff --git a/test_requests.py b/test_requests.py
+index c974e980..108b3e3f 100644
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -57,6 +57,19 @@ class RequestsTestCase(unittest.TestCase):
+         assert pr.url == req.url
+         assert pr.body == 'life=42'
+ 
++    def test_no_content_length_for_get_without_body(self):
++        request = requests.Request('GET', 'http://example.com/').prepare()
++        self.assertNotIn('Content-Length', request.headers)
++
++    def test_content_length_removed_when_body_is_none(self):
++        request = requests.Request('GET', 'http://example.com/',
++                                   headers={'Content-Length': '123'}).prepare()
++        self.assertNotIn('Content-Length', request.headers)
++
++    def test_content_length_set_for_post_with_body(self):
++        request = requests.Request('POST', 'http://example.com/',
++                                   data={'a': 'b'}).prepare()
++        self.assertEqual(request.headers['Content-Length'], '3')
+ 
+     def test_path_is_not_double_encoded(self):
+         request = requests.Request('GET', "http://0.0.0.0/get/test case").prepare()

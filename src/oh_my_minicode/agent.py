@@ -22,6 +22,7 @@ from deepagents.backends import (
     LocalShellBackend,
     StateBackend,
 )
+from deepagents.backends.protocol import ExecuteResponse
 from deepagents.middleware.summarization import create_summarization_tool_middleware
 from langchain_litellm import ChatLiteLLM
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -151,6 +152,9 @@ def build_model(
     model_kwargs = {}
     if session:
         model_kwargs["litellm_session_id"] = str(uuid.uuid5(SESSION_NAMESPACE, session))
+    if settings.reasoning_effort is not None:
+        # LiteLLM 的 opencode_go 路由未声明 reasoning_effort，走 extra_body 透传。
+        model_kwargs["extra_body"] = {"reasoning_effort": settings.reasoning_effort}
     kwargs: dict[str, Any] = {
         "model": settings.model,
         "api_key": api_key,
@@ -162,14 +166,82 @@ def build_model(
     return ChatLiteLLM(**kwargs)
 
 
+NETWORK_DISABLED_ENV = "OMN_DISABLE_NETWORK"
+_BLOCKED_NETWORK_ENV_KEYS = {
+    "ALL_PROXY",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "PIP_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+}
+_BLOCKED_NETWORK_COMMAND = re.compile(
+    r"(?i)(?:"
+    r"\b(?:curl|wget|invoke-webrequest|invoke-restmethod|irm|iwr|ssh|scp|sftp|ftp|"
+    r"telnet|nc|ncat|nslookup|ping|tracert)\b"
+    r"|\bgit\s+(?:-[^\s]+\s+)*(?:fetch|clone|pull|push|ls-remote|submodule)\b"
+    r"|\b(?:pip3?|python(?:\.exe)?\s+-m\s+pip)\s+(?:-[^\s]+\s+)*"
+    r"(?:download|index|search)\b"
+    r"|\b(?:npm|pnpm|yarn)\b[^|&;]*\b(?:install|add|update|fetch)\b"
+    r"|\burllib\.request\b|\brequests\.(?:get|post|put|patch|delete|request|Session)\b"
+    r"|\bhttpx\b|\baiohttp\b|\bhttp\.client\b|\bsocket\.socket\b"
+    r"|\b(?:PIP_NO_INDEX|UV_OFFLINE|GIT_ALLOW_PROTOCOL|HTTP_PROXY|HTTPS_PROXY|"
+    r"ALL_PROXY|NO_PROXY)\b"
+    r"|https?://"
+    r")"
+)
+
+
+def network_disabled() -> bool:
+    return os.environ.get(NETWORK_DISABLED_ENV, "").strip().lower() not in (
+        "",
+        "0",
+        "false",
+    )
+
+
 def shell_env() -> dict[str, str]:
     """只返回 shell 命令需要的环境变量，避免把密钥带进子进程。"""
-    return {key: value for key, value in os.environ.items() if key.upper() in SHELL_ENV_ALLOWLIST}
+    env = {key: value for key, value in os.environ.items() if key.upper() in SHELL_ENV_ALLOWLIST}
+    if network_disabled():
+        for key in list(env):
+            if key.upper() in _BLOCKED_NETWORK_ENV_KEYS:
+                env.pop(key)
+        dead_proxy = "http://127.0.0.1:9"
+        env.update(
+            {
+                "HTTP_PROXY": dead_proxy,
+                "HTTPS_PROXY": dead_proxy,
+                "ALL_PROXY": dead_proxy,
+                "NO_PROXY": "",
+                "PIP_NO_INDEX": "1",
+                "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+                "UV_OFFLINE": "1",
+                "GIT_ALLOW_PROTOCOL": "file",
+                "GIT_TERMINAL_PROMPT": "0",
+            }
+        )
+    return env
+
+
+class OfflineShellBackend(LocalShellBackend):
+    """Benchmark mode: reject network commands before they reach the shell."""
+
+    def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        if isinstance(command, str) and _BLOCKED_NETWORK_COMMAND.search(command):
+            return ExecuteResponse(
+                output="Error: network access is disabled in offline benchmark mode.",
+                exit_code=1,
+                truncated=False,
+            )
+        return super().execute(command, timeout=timeout)
 
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
+    backend_cls = OfflineShellBackend if network_disabled() else LocalShellBackend
     return CompositeBackend(
-        default=LocalShellBackend(
+        default=backend_cls(
             root_dir=resolved_path,
             env=shell_env(),
             inherit_env=False,

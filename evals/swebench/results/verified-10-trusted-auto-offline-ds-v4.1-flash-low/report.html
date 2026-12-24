@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWE-bench — omn-ds-v4.1-flash-low-trusted-auto-offline</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --fg:#1c2430; --muted:#667085; --line:#e5e7eb; --card:#f8fafc; --add:#dcfce7; --del:#fee2e2; --hunk:#dbeafe; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --fg:#e2e8f0; --muted:#94a3b8; --line:#334155; --card:#111827; --add:#123524; --del:#3b1722; --hunk:#172554; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px; font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+h1 { margin: 0 0 6px; font-size: 26px; }
+h2 { margin: 28px 0 10px; font-size: 18px; }
+.muted { color: var(--muted); font-size: 13px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 14px; }
+.card .label { color: var(--muted); font-size: 12px; }
+.card .value { font-size: 24px; font-weight: 650; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.badge { padding: 2px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; }
+.badge.pass { background: var(--add); }
+.badge.fail { background: var(--del); }
+.bar { width: 84px; height: 6px; border-radius: 99px; background: var(--line); margin-bottom: 4px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: #16a34a; }
+.bar.p2p span { background: #2563eb; }
+details summary { cursor: pointer; color: #2563eb; }
+pre { overflow: auto; max-height: 460px; padding: 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-size: 12px; line-height: 1.5; }
+pre.diff span { display: inline-block; min-width: 100%; }
+pre.diff .add { background: var(--add); }
+pre.diff .del { background: var(--del); }
+pre.diff .hunk { background: var(--hunk); }
+pre.raw { max-height: 180px; font-size: 11px; }
+a { color: #2563eb; }
+</style>
+</head>
+<body>
+<h1>SWE-bench — omn-ds-v4.1-flash-low-trusted-auto-offline</h1>
+<p class="muted">.cache/swebench/verified-10-retest.jsonl (test)
+· OMN_MODEL opencode_go/deepseek-v4.1-flash
+· OMN_REASONING_EFFORT low
+· 2026-12-24T02:49:20.858349+00:00 → 2026-12-24T03:15:35.067024+00:00
+</p>
+<div class="cards">
+  <div class="card"><div class="label">官方 resolved</div><div class="value">6/10</div><div class="muted">解决率 60.00%</div></div>
+  <div class="card"><div class="label">平均 FAIL_TO_PASS 过程分</div><div class="value">70.00%</div><div class="muted">防回归 PASS_TO_PASS 90.00%</div></div>
+  <div class="card"><div class="label">推理时间</div><div class="value">157.36 s</div><div class="muted">平均每题 · 墙钟 1574.21 s</div></div>
+  <div class="card"><div class="label">费用</div><div class="value">$0.1438</div><div class="muted">平均每题 $0.0144 · 每个 resolved $0.0240</div></div>
+  <div class="card"><div class="label">tokens</div><div class="value">6,767,324</div><div class="muted">输入 6,672,022 · 输出 95,302 · 缓存 6,219,008</div></div>
+  <div class="card"><div class="label">轮数 / 工具调用</div><div class="value">247 / 344</div><div class="muted">有 patch 10/10 · 判分墙钟 179.00 s</div></div>
+</div>
+<h2>逐题明细</h2>
+<table>
+<thead><tr>
+<th>实例（点开看 diff）</th><th>resolved</th><th>FAIL_TO_PASS</th><th>PASS_TO_PASS</th><th>patch 应用</th>
+<th>难度</th><th>状态</th><th>耗时(s)</th><th>轮数</th><th>工具调用</th><th>输入 / 输出 tokens</th><th>费用</th><th>文件 +/-</th>
+</tr></thead>
+<tbody>
+<tr><td><details><summary>pallets__flask-5014</summary><pre class='diff'><span class=''>diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py</span>
+<span class=''>index eb50585d..1aa82562 100644</span>
+<span class=''>--- a/src/flask/blueprints.py</span>
+<span class=''>+++ b/src/flask/blueprints.py</span>
+<span class='hunk'>@@ -190,6 +190,9 @@ class Blueprint(Scaffold):</span>
+<span class=''>             root_path=root_path,</span>
+<span class=''>         )</span>
+<span class=''> </span>
+<span class='add'>+        if not name:</span>
+<span class='add'>+            raise ValueError(&quot;&#x27;name&#x27; may not be empty.&quot;)</span>
+<span class='add'>+</span>
+<span class=''>         if &quot;.&quot; in name:</span>
+<span class=''>             raise ValueError(&quot;&#x27;name&#x27; may not contain a dot &#x27;.&#x27; character.&quot;)</span>
+<span class=''> </span>
+<span class=''>diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py</span>
+<span class=''>index d46b769b..76cee660 100644</span>
+<span class=''>--- a/tests/test_blueprints.py</span>
+<span class=''>+++ b/tests/test_blueprints.py</span>
+<span class='hunk'>@@ -256,6 +256,11 @@ def test_dotted_name_not_allowed(app, client):</span>
+<span class=''>         flask.Blueprint(&quot;app.ui&quot;, __name__)</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='add'>+def test_empty_name_not_allowed(app, client):</span>
+<span class='add'>+    with pytest.raises(ValueError):</span>
+<span class='add'>+        flask.Blueprint(&quot;&quot;, __name__)</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class=''> def test_dotted_names_from_app(app, client):</span>
+<span class=''>     test = flask.Blueprint(&quot;test&quot;, __name__)</span>
+<span class=''> </span></pre><p class='muted'>原始 diff：<a href='patches/pallets__flask-5014.diff'>patches/pallets__flask-5014.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>59/59</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>64.2</td><td>13</td><td>15</td><td>113,694 / 2,464</td><td>$0.0037</td><td>2 (+8/-0)</td></tr><tr><td><details><summary>mwaskom__seaborn-3069</summary><pre class='diff'><span class=''>diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py</span>
+<span class=''>index 4f0290a4..87b79ea5 100644</span>
+<span class=''>--- a/seaborn/_core/plot.py</span>
+<span class=''>+++ b/seaborn/_core/plot.py</span>
+<span class='hunk'>@@ -25,7 +25,7 @@ from seaborn._marks.base import Mark</span>
+<span class=''> from seaborn._stats.base import Stat</span>
+<span class=''> from seaborn._core.data import PlotData</span>
+<span class=''> from seaborn._core.moves import Move</span>
+<span class='del'>-from seaborn._core.scales import Scale</span>
+<span class='add'>+from seaborn._core.scales import Scale, Nominal</span>
+<span class=''> from seaborn._core.subplots import Subplots</span>
+<span class=''> from seaborn._core.groupby import GroupBy</span>
+<span class=''> from seaborn._core.properties import PROPERTIES, Property</span>
+<span class='hunk'>@@ -1238,7 +1238,6 @@ class Plotter:</span>
+<span class=''>             # This only affects us when sharing *paired* axes. This is a novel/niche</span>
+<span class=''>             # behavior, so we will raise rather than hack together a workaround.</span>
+<span class=''>             if axis is not None and Version(mpl.__version__) &lt; Version(&quot;3.4.0&quot;):</span>
+<span class='del'>-                from seaborn._core.scales import Nominal</span>
+<span class=''>                 paired_axis = axis in p._pair_spec.get(&quot;structure&quot;, {})</span>
+<span class=''>                 cat_scale = isinstance(scale, Nominal)</span>
+<span class=''>                 ok_dim = {&quot;x&quot;: &quot;col&quot;, &quot;y&quot;: &quot;row&quot;}[axis]</span>
+<span class='hunk'>@@ -1631,10 +1630,11 @@ class Plotter:</span>
+<span class=''>             ax = sub[&quot;ax&quot;]</span>
+<span class=''>             for axis in &quot;xy&quot;:</span>
+<span class=''>                 axis_key = sub[axis]</span>
+<span class='add'>+                axis_obj = getattr(ax, f&quot;{axis}axis&quot;)</span>
+<span class=''> </span>
+<span class=''>                 # Axis limits</span>
+<span class=''>                 if axis_key in p._limits:</span>
+<span class='del'>-                    convert_units = getattr(ax, f&quot;{axis}axis&quot;).convert_units</span>
+<span class='add'>+                    convert_units = axis_obj.convert_units</span>
+<span class=''>                     a, b = p._limits[axis_key]</span>
+<span class=''>                     lo = a if a is None else convert_units(a)</span>
+<span class=''>                     hi = b if b is None else convert_units(b)</span>
+<span class='hunk'>@@ -1643,6 +1643,16 @@ class Plotter:</span>
+<span class=''>                     if isinstance(b, str):</span>
+<span class=''>                         hi = cast(float, hi) + 0.5</span>
+<span class=''>                     ax.set(**{f&quot;{axis}lim&quot;: (lo, hi)})</span>
+<span class='add'>+                elif isinstance(self._scales.get(axis_key), Nominal):</span>
+<span class='add'>+                    # Categorical axis</span>
+<span class='add'>+                    n = len(axis_obj.get_majorticklocs())</span>
+<span class='add'>+                    if n:</span>
+<span class='add'>+                        ax.set(**{f&quot;{axis}lim&quot;: (-.5, n - .5)})</span>
+<span class='add'>+</span>
+<span class='add'>+                if isinstance(self._scales.get(axis_key), Nominal):</span>
+<span class='add'>+                    axis_obj.grid(False)</span>
+<span class='add'>+                    if axis == &quot;y&quot;:</span>
+<span class='add'>+                        ax.invert_yaxis()</span>
+<span class=''> </span>
+<span class=''>         engine_default = None if p._target is not None else &quot;tight&quot;</span>
+<span class=''>         layout_engine = p._layout_spec.get(&quot;engine&quot;, engine_default)</span></pre><p class='muted'>原始 diff：<a href='patches/mwaskom__seaborn-3069.diff'>patches/mwaskom__seaborn-3069.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:50.0%'></span></div>1/2</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>94/94</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>192.6</td><td>28</td><td>49</td><td>1,487,368 / 16,439</td><td>$0.0268</td><td>1 (+13/-3)</td></tr><tr><td><details><summary>mwaskom__seaborn-3187</summary><pre class='diff'><span class=''>diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py</span>
+<span class=''>index 55874bf2..a0a58717 100644</span>
+<span class=''>--- a/seaborn/_core/scales.py</span>
+<span class=''>+++ b/seaborn/_core/scales.py</span>
+<span class='hunk'>@@ -378,6 +378,14 @@ class ContinuousBase(Scale):</span>
+<span class=''>             axis.set_view_interval(vmin, vmax)</span>
+<span class=''>             locs = axis.major.locator()</span>
+<span class=''>             locs = locs[(vmin &lt;= locs) &amp; (locs &lt;= vmax)]</span>
+<span class='add'>+            # Avoid having an offset / scientific notation in a legend</span>
+<span class='add'>+            # as we don&#x27;t represent that anywhere so it ends up incorrect.</span>
+<span class='add'>+            # This could become an option (e.g. Continuous.label(offset=True))</span>
+<span class='add'>+            # in the future.</span>
+<span class='add'>+            if hasattr(axis.major.formatter, &quot;set_useOffset&quot;):</span>
+<span class='add'>+                axis.major.formatter.set_useOffset(False)</span>
+<span class='add'>+            if hasattr(axis.major.formatter, &quot;set_scientific&quot;):</span>
+<span class='add'>+                axis.major.formatter.set_scientific(False)</span>
+<span class=''>             labels = axis.major.formatter.format_ticks(locs)</span>
+<span class=''>             new._legend = list(locs), list(labels)</span>
+<span class=''> </span></pre><p class='muted'>原始 diff：<a href='patches/mwaskom__seaborn-3187.diff'>patches/mwaskom__seaborn-3187.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:50.0%'></span></div>1/2</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>248/248</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>80.0</td><td>12</td><td>21</td><td>179,133 / 3,850</td><td>$0.0057</td><td>1 (+8/-0)</td></tr><tr><td><details><summary>pylint-dev__pylint-4970</summary><pre class='diff'><span class=''>diff --git a/pylint/checkers/similar.py b/pylint/checkers/similar.py</span>
+<span class=''>index c65b1c89..3a04f5a4 100644</span>
+<span class=''>--- a/pylint/checkers/similar.py</span>
+<span class=''>+++ b/pylint/checkers/similar.py</span>
+<span class='hunk'>@@ -394,6 +394,8 @@ class Similar:</span>
+<span class=''> </span>
+<span class=''>     def _compute_sims(self) -&gt; List[Tuple[int, Set[LinesChunkLimits_T]]]:</span>
+<span class=''>         &quot;&quot;&quot;compute similarities in appended files&quot;&quot;&quot;</span>
+<span class='add'>+        if self.min_lines == 0:</span>
+<span class='add'>+            return []</span>
+<span class=''>         no_duplicates: Dict[int, List[Set[LinesChunkLimits_T]]] = defaultdict(list)</span>
+<span class=''> </span>
+<span class=''>         for commonality in self._iter_sims():</span>
+<span class='hunk'>@@ -471,6 +473,8 @@ class Similar:</span>
+<span class=''>         Last regroups all successive couples in a bigger one. It allows to take into account common chunk of lines that have more</span>
+<span class=''>         than the minimal number of successive lines required.</span>
+<span class=''>         &quot;&quot;&quot;</span>
+<span class='add'>+        if self.min_lines == 0:</span>
+<span class='add'>+            return</span>
+<span class=''>         hash_to_index_1: HashToIndex_T</span>
+<span class=''>         hash_to_index_2: HashToIndex_T</span>
+<span class=''>         index_to_lines_1: IndexToLines_T</span>
+<span class=''>diff --git a/tests/checkers/unittest_similar.py b/tests/checkers/unittest_similar.py</span>
+<span class=''>index 4ddf2029..27f170ff 100644</span>
+<span class=''>--- a/tests/checkers/unittest_similar.py</span>
+<span class=''>+++ b/tests/checkers/unittest_similar.py</span>
+<span class='hunk'>@@ -393,6 +393,19 @@ def test_no_args() -&gt; None:</span>
+<span class=''>             pytest.fail(&quot;not system exit&quot;)</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='add'>+def test_no_duplicates_with_zero_min_lines() -&gt; None:</span>
+<span class='add'>+    output = StringIO()</span>
+<span class='add'>+    with redirect_stdout(output), pytest.raises(SystemExit) as ex:</span>
+<span class='add'>+        similar.Run([&quot;--duplicates=0&quot;, SIMILAR1, SIMILAR2])</span>
+<span class='add'>+    assert ex.value.code == 0</span>
+<span class='add'>+    assert (</span>
+<span class='add'>+        output.getvalue().strip()</span>
+<span class='add'>+        == &quot;&quot;&quot;</span>
+<span class='add'>+TOTAL lines=62 duplicates=0 percent=0.00</span>
+<span class='add'>+&quot;&quot;&quot;.strip()</span>
+<span class='add'>+    )</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class=''> def test_get_map_data() -&gt; None:</span>
+<span class=''>     &quot;&quot;&quot;Tests that a SimilarChecker respects the MapReduceMixin interface&quot;&quot;&quot;</span>
+<span class=''>     linter = PyLinter(reporter=Reporter())</span></pre><p class='muted'>原始 diff：<a href='patches/pylint-dev__pylint-4970.diff'>patches/pylint-dev__pylint-4970.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:0.0%'></span></div>0/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>17/17</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>206.8</td><td>24</td><td>26</td><td>471,281 / 6,510</td><td>$0.0116</td><td>2 (+17/-0)</td></tr><tr><td><details><summary>pylint-dev__pylint-4661</summary><pre class='diff'><span class=''>diff --git a/doc/faq.rst b/doc/faq.rst</span>
+<span class=''>index c817855f..32e87338 100644</span>
+<span class=''>--- a/doc/faq.rst</span>
+<span class=''>+++ b/doc/faq.rst</span>
+<span class='hunk'>@@ -93,10 +93,9 @@ localized using the following rules:</span>
+<span class=''> </span>
+<span class=''> * value of the PYLINTHOME environment variable if set</span>
+<span class=''> </span>
+<span class='del'>-* &quot;.pylint.d&quot; subdirectory of the user&#x27;s home directory if it is found</span>
+<span class='del'>-	(not always findable on Windows platforms)</span>
+<span class='add'>+* &quot;$XDG_CACHE_HOME/pylint&quot; if the XDG_CACHE_HOME environment variable is set</span>
+<span class=''> </span>
+<span class='del'>-* &quot;.pylint.d&quot; directory in the current directory</span>
+<span class='add'>+* &quot;~/.cache/pylint&quot; otherwise</span>
+<span class=''> </span>
+<span class=''> 3.3 How do I find the option name (for pylintrc) corresponding to a specific command line option?</span>
+<span class=''> --------------------------------------------------------------------------------------------------------</span>
+<span class=''>diff --git a/pylint/config/__init__.py b/pylint/config/__init__.py</span>
+<span class=''>index 84774d0e..6ad19c5a 100644</span>
+<span class=''>--- a/pylint/config/__init__.py</span>
+<span class=''>+++ b/pylint/config/__init__.py</span>
+<span class='hunk'>@@ -55,15 +55,27 @@ __all__ = [</span>
+<span class=''>     &quot;UnsupportedAction&quot;,</span>
+<span class=''> ]</span>
+<span class=''> </span>
+<span class='add'>+</span>
+<span class='add'>+def get_pylint_home():</span>
+<span class='add'>+    &quot;&quot;&quot;Return the directory where pylint stores its persistent data.</span>
+<span class='add'>+</span>
+<span class='add'>+    The PYLINTHOME environment variable takes precedence. Otherwise, the</span>
+<span class='add'>+    location follows the XDG Base Directory Specification, using</span>
+<span class='add'>+    $XDG_CACHE_HOME/pylint or ~/.cache/pylint when XDG_CACHE_HOME is not set.</span>
+<span class='add'>+    &quot;&quot;&quot;</span>
+<span class='add'>+    if &quot;PYLINTHOME&quot; in os.environ:</span>
+<span class='add'>+        return os.environ[&quot;PYLINTHOME&quot;]</span>
+<span class='add'>+    if os.environ.get(&quot;XDG_CACHE_HOME&quot;):</span>
+<span class='add'>+        xdg_cache_home = os.environ[&quot;XDG_CACHE_HOME&quot;]</span>
+<span class='add'>+    else:</span>
+<span class='add'>+        xdg_cache_home = os.path.join(os.path.expanduser(&quot;~&quot;), &quot;.cache&quot;)</span>
+<span class='add'>+    return os.path.join(xdg_cache_home, &quot;pylint&quot;)</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class='add'>+_get_pylint_home = get_pylint_home</span>
+<span class='add'>+</span>
+<span class=''> USER_HOME = os.path.expanduser(&quot;~&quot;)</span>
+<span class='del'>-if &quot;PYLINTHOME&quot; in os.environ:</span>
+<span class='del'>-    PYLINT_HOME = os.environ[&quot;PYLINTHOME&quot;]</span>
+<span class='del'>-    if USER_HOME == &quot;~&quot;:</span>
+<span class='del'>-        USER_HOME = os.path.dirname(PYLINT_HOME)</span>
+<span class='del'>-elif USER_HOME == &quot;~&quot;:</span>
+<span class='del'>-    PYLINT_HOME = &quot;.pylint.d&quot;</span>
+<span class='del'>-else:</span>
+<span class='del'>-    PYLINT_HOME = os.path.join(USER_HOME, &quot;.pylint.d&quot;)</span>
+<span class='add'>+PYLINT_HOME = get_pylint_home()</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class=''> def _get_pdata_path(base_name, recurs):</span>
+<span class='hunk'>@@ -83,7 +95,7 @@ def load_results(base):</span>
+<span class=''> def save_results(results, base):</span>
+<span class=''>     if not os.path.exists(PYLINT_HOME):</span>
+<span class=''>         try:</span>
+<span class='del'>-            os.mkdir(PYLINT_HOME)</span>
+<span class='add'>+            os.makedirs(PYLINT_HOME, exist_ok=True)</span>
+<span class=''>         except OSError:</span>
+<span class=''>             print(&quot;Unable to create directory %s&quot; % PYLINT_HOME, file=sys.stderr)</span>
+<span class=''>     data_file = _get_pdata_path(base, 1)</span>
+<span class='hunk'>@@ -110,8 +122,8 @@ ENV_HELP = (</span>
+<span class=''> The following environment variables are used:</span>
+<span class=''>     * PYLINTHOME</span>
+<span class=''>     Path to the directory where persistent data for the run will be stored. If</span>
+<span class='del'>-not found, it defaults to ~/.pylint.d/ or .pylint.d (in the current working</span>
+<span class='del'>-directory).</span>
+<span class='add'>+not found, it defaults to $XDG_CACHE_HOME/pylint or ~/.cache/pylint if</span>
+<span class='add'>+XDG_CACHE_HOME is not set.</span>
+<span class=''>     * PYLINTRC</span>
+<span class=''>     Path to the configuration file. See the documentation for the method used</span>
+<span class=''> to search for configuration file.</span></pre><p class='muted'>原始 diff：<a href='patches/pylint-dev__pylint-4661.diff'>patches/pylint-dev__pylint-4661.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:0.0%'></span></div>0/1</td><td><div class='bar p2p'><span style='width:0.0%'></span></div>0/0</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>293.0</td><td>30</td><td>52</td><td>690,519 / 22,261</td><td>$0.0245</td><td>2 (+25/-14)</td></tr><tr><td><details><summary>pylint-dev__pylint-6386</summary><pre class='diff'><span class=''>diff --git a/help.txt b/help.txt</span>
+<span class=''>new file mode 100644</span>
+<span class=''>index 00000000..51748751</span>
+<span class=''>--- /dev/null</span>
+<span class=''>+++ b/help.txt</span>
+<span class='hunk'>@@ -0,0 +1,39 @@</span>
+<span class='add'>+Traceback (most recent call last):</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\utils\utils.py&quot;, line 8, in &lt;module&gt;</span>
+<span class='add'>+    import isort.api</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.venv\Lib\site-packages\isort\__init__.py&quot;, line 22, in &lt;module&gt;</span>
+<span class='add'>+    from . import settings</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.venv\Lib\site-packages\isort\settings.py&quot;, line 16, in &lt;module&gt;</span>
+<span class='add'>+    from importlib.metadata import EntryPoints</span>
+<span class='add'>+ImportError: cannot import name &#x27;EntryPoints&#x27; from &#x27;importlib.metadata&#x27; (C:\Users\Ashit\AppData\Roaming\uv\python\cpython-3.9.25-windows-x86_64-none\lib\importlib\metadata.py)</span>
+<span class='add'>+</span>
+<span class='add'>+During handling of the above exception, another exception occurred:</span>
+<span class='add'>+</span>
+<span class='add'>+Traceback (most recent call last):</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\AppData\Roaming\uv\python\cpython-3.9.25-windows-x86_64-none\lib\runpy.py&quot;, line 197, in _run_module_as_main</span>
+<span class='add'>+    return _run_code(code, main_globals, None,</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\AppData\Roaming\uv\python\cpython-3.9.25-windows-x86_64-none\lib\runpy.py&quot;, line 87, in _run_code</span>
+<span class='add'>+    exec(code, run_globals)</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\__main__.py&quot;, line 10, in &lt;module&gt;</span>
+<span class='add'>+    pylint.run_pylint()</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\__init__.py&quot;, line 21, in run_pylint</span>
+<span class='add'>+    from pylint.lint import Run as PylintRun</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\lint\__init__.py&quot;, line 19, in &lt;module&gt;</span>
+<span class='add'>+    from pylint.config.exceptions import ArgumentPreprocessingError</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\config\__init__.py&quot;, line 11, in &lt;module&gt;</span>
+<span class='add'>+    from pylint.config.arguments_provider import UnsupportedAction</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\config\arguments_provider.py&quot;, line 15, in &lt;module&gt;</span>
+<span class='add'>+    from pylint.config.arguments_manager import _ArgumentsManager</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\config\arguments_manager.py&quot;, line 25, in &lt;module&gt;</span>
+<span class='add'>+    from pylint import utils</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\utils\__init__.py&quot;, line 10, in &lt;module&gt;</span>
+<span class='add'>+    from pylint.utils.docs import print_full_documentation</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\utils\docs.py&quot;, line 14, in &lt;module&gt;</span>
+<span class='add'>+    from pylint.utils.utils import get_rst_section, get_rst_title</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.cache\swebench\runs\verified-10-trusted-auto-offline-ds-low\work\pylint-dev__pylint-6386\pylint\utils\utils.py&quot;, line 12, in &lt;module&gt;</span>
+<span class='add'>+    import isort</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.venv\Lib\site-packages\isort\__init__.py&quot;, line 22, in &lt;module&gt;</span>
+<span class='add'>+    from . import settings</span>
+<span class='add'>+  File &quot;C:\Users\Ashit\Documents\GitHub\omm-wt\swebench-eval\.venv\Lib\site-packages\isort\settings.py&quot;, line 16, in &lt;module&gt;</span>
+<span class='add'>+    from importlib.metadata import EntryPoints</span>
+<span class='add'>+ImportError: cannot import name &#x27;EntryPoints&#x27; from &#x27;importlib.metadata&#x27; (C:\Users\Ashit\AppData\Roaming\uv\python\cpython-3.9.25-windows-x86_64-none\lib\importlib\metadata.py)</span>
+<span class=''>diff --git a/pylint/config/utils.py b/pylint/config/utils.py</span>
+<span class=''>index 8c790416..c0b862b4 100644</span>
+<span class=''>--- a/pylint/config/utils.py</span>
+<span class=''>+++ b/pylint/config/utils.py</span>
+<span class='hunk'>@@ -207,6 +207,7 @@ PREPROCESSABLE_OPTIONS: dict[</span>
+<span class=''>     &quot;--output&quot;: (True, _set_output),</span>
+<span class=''>     &quot;--load-plugins&quot;: (True, _add_plugins),</span>
+<span class=''>     &quot;--verbose&quot;: (False, _set_verbose_mode),</span>
+<span class='add'>+    &quot;-v&quot;: (False, _set_verbose_mode),</span>
+<span class=''>     &quot;--enable-all-extensions&quot;: (False, _enable_all_extensions),</span>
+<span class=''> }</span>
+<span class=''> </span>
+<span class='hunk'>@@ -218,7 +219,7 @@ def _preprocess_options(run: Run, args: Sequence[str]) -&gt; list[str]:</span>
+<span class=''>     i = 0</span>
+<span class=''>     while i &lt; len(args):</span>
+<span class=''>         argument = args[i]</span>
+<span class='del'>-        if not argument.startswith(&quot;--&quot;):</span>
+<span class='add'>+        if not argument.startswith(&quot;-&quot;):</span>
+<span class=''>             processed_args.append(argument)</span>
+<span class=''>             i += 1</span>
+<span class=''>             continue</span>
+<span class=''>diff --git a/pylint/lint/base_options.py b/pylint/lint/base_options.py</span>
+<span class=''>index c793cc85..ff319469 100644</span>
+<span class=''>--- a/pylint/lint/base_options.py</span>
+<span class=''>+++ b/pylint/lint/base_options.py</span>
+<span class='hunk'>@@ -539,7 +539,7 @@ def _make_run_options(self: Run) -&gt; Options:</span>
+<span class=''>             &quot;verbose&quot;,</span>
+<span class=''>             {</span>
+<span class=''>                 &quot;action&quot;: _DoNothingAction,</span>
+<span class='del'>-                &quot;kwargs&quot;: {},</span>
+<span class='add'>+                &quot;kwargs&quot;: {&quot;nargs&quot;: 0},</span>
+<span class=''>                 &quot;short&quot;: &quot;v&quot;,</span>
+<span class=''>                 &quot;help&quot;: &quot;In verbose mode, extra non-checker-related info &quot;</span>
+<span class=''>                 &quot;will be displayed.&quot;,</span>
+<span class='hunk'>@@ -550,7 +550,7 @@ def _make_run_options(self: Run) -&gt; Options:</span>
+<span class=''>             &quot;enable-all-extensions&quot;,</span>
+<span class=''>             {</span>
+<span class=''>                 &quot;action&quot;: _DoNothingAction,</span>
+<span class='del'>-                &quot;kwargs&quot;: {},</span>
+<span class='add'>+                &quot;kwargs&quot;: {&quot;nargs&quot;: 0},</span>
+<span class=''>                 &quot;help&quot;: &quot;Load and enable all available extensions. &quot;</span>
+<span class=''>                 &quot;Use --list-extensions to see a list all available extensions.&quot;,</span>
+<span class=''>                 &quot;hide_from_config_file&quot;: True,</span></pre><p class='muted'>原始 diff：<a href='patches/pylint-dev__pylint-6386.diff'>patches/pylint-dev__pylint-6386.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>7/7</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>213.3</td><td>43</td><td>60</td><td>1,826,474 / 13,586</td><td>$0.0253</td><td>3 (+43/-3)</td></tr><tr><td><details><summary>pylint-dev__pylint-6903</summary><pre class='diff'><span class=''>diff --git a/pylint/lint/run.py b/pylint/lint/run.py</span>
+<span class=''>index a7e5d557..d9664905 100644</span>
+<span class=''>--- a/pylint/lint/run.py</span>
+<span class=''>+++ b/pylint/lint/run.py</span>
+<span class='hunk'>@@ -58,7 +58,7 @@ def _query_cpu() -&gt; int | None:</span>
+<span class=''>             cpu_shares = int(file.read().rstrip())</span>
+<span class=''>         # For AWS, gives correct value * 1024.</span>
+<span class=''>         avail_cpu = int(cpu_shares / 1024)</span>
+<span class='del'>-    return avail_cpu</span>
+<span class='add'>+    return max(1, avail_cpu) if avail_cpu is not None else None</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class=''> def _cpu_count() -&gt; int:</span>
+<span class='hunk'>@@ -76,8 +76,8 @@ def _cpu_count() -&gt; int:</span>
+<span class=''>     else:</span>
+<span class=''>         cpu_count = 1</span>
+<span class=''>     if cpu_share is not None:</span>
+<span class='del'>-        return min(cpu_share, cpu_count)</span>
+<span class='del'>-    return cpu_count</span>
+<span class='add'>+        return max(min(cpu_share, cpu_count), 1)</span>
+<span class='add'>+    return max(cpu_count, 1)</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class=''> UNUSED_PARAM_SENTINEL = object()</span></pre><p class='muted'>原始 diff：<a href='patches/pylint-dev__pylint-6903.diff'>patches/pylint-dev__pylint-6903.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>8/8</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>104.7</td><td>16</td><td>20</td><td>159,257 / 5,621</td><td>$0.0082</td><td>1 (+3/-3)</td></tr><tr><td><details><summary>pytest-dev__pytest-10051</summary><pre class='diff'><span class=''>diff --git a/changelog/10051.bugfix.rst b/changelog/10051.bugfix.rst</span>
+<span class=''>new file mode 100644</span>
+<span class=''>index 000000000..978f0a6f5</span>
+<span class=''>--- /dev/null</span>
+<span class=''>+++ b/changelog/10051.bugfix.rst</span>
+<span class='hunk'>@@ -0,0 +1 @@</span>
+<span class='add'>+Fixed ``caplog.clear()`` causing ``caplog.get_records()`` to stop reflecting new log records.</span>
+<span class=''>diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py</span>
+<span class=''>index a4f4214b1..63eb8c3aa 100644</span>
+<span class=''>--- a/src/_pytest/logging.py</span>
+<span class=''>+++ b/src/_pytest/logging.py</span>
+<span class='hunk'>@@ -440,7 +440,8 @@ class LogCaptureFixture:</span>
+<span class=''> </span>
+<span class=''>     def clear(self) -&gt; None:</span>
+<span class=''>         &quot;&quot;&quot;Reset the list of log records and the captured log text.&quot;&quot;&quot;</span>
+<span class='del'>-        self.handler.reset()</span>
+<span class='add'>+        self.handler.records.clear()</span>
+<span class='add'>+        self.handler.stream = StringIO()</span>
+<span class=''> </span>
+<span class=''>     def set_level(self, level: Union[int, str], logger: Optional[str] = None) -&gt; None:</span>
+<span class=''>         &quot;&quot;&quot;Set the level of a logger for the duration of a test.</span>
+<span class=''>diff --git a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py b/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>deleted file mode 100644</span>
+<span class=''>index 46d1446f4..000000000</span>
+<span class=''>--- a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>+++ /dev/null</span>
+<span class='hunk'>@@ -1,10 +0,0 @@</span>
+<span class='del'>-import pytest</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-@pytest.fixture</span>
+<span class='del'>-def spam(spam):</span>
+<span class='del'>-    return spam * 2</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-def test_spam(spam):</span>
+<span class='del'>-    assert spam == &quot;spamspam&quot;</span>
+<span class=''>diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py</span>
+<span class=''>index bcb20de58..0b13c036d 100644</span>
+<span class=''>--- a/testing/logging/test_fixture.py</span>
+<span class=''>+++ b/testing/logging/test_fixture.py</span>
+<span class='hunk'>@@ -151,6 +151,21 @@ def test_clear(caplog):</span>
+<span class=''>     assert not caplog.text</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='add'>+def test_clear_keeps_get_records_in_sync(caplog):</span>
+<span class='add'>+    caplog.set_level(logging.INFO)</span>
+<span class='add'>+    logger.info(&quot;before clear&quot;)</span>
+<span class='add'>+    assert caplog.get_records(&quot;call&quot;) == caplog.records</span>
+<span class='add'>+</span>
+<span class='add'>+    caplog.clear()</span>
+<span class='add'>+    assert caplog.get_records(&quot;call&quot;) == caplog.records == []</span>
+<span class='add'>+</span>
+<span class='add'>+    logger.info(&quot;after clear&quot;)</span>
+<span class='add'>+    assert caplog.get_records(&quot;call&quot;) == caplog.records</span>
+<span class='add'>+    assert [record.message for record in caplog.get_records(&quot;call&quot;)] == [</span>
+<span class='add'>+        &quot;after clear&quot;</span>
+<span class='add'>+    ]</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class=''> @pytest.fixture</span>
+<span class=''> def logging_during_setup_and_teardown(caplog):</span>
+<span class=''>     caplog.set_level(&quot;INFO&quot;)</span></pre><p class='muted'>原始 diff：<a href='patches/pytest-dev__pytest-10051.diff'>patches/pytest-dev__pytest-10051.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>15/15</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>139.2</td><td>27</td><td>29</td><td>626,564 / 8,389</td><td>$0.0118</td><td>4 (+18/-11)</td></tr><tr><td><details><summary>pytest-dev__pytest-7324</summary><pre class='diff'><span class=''>diff --git a/src/_pytest/mark/expression.py b/src/_pytest/mark/expression.py</span>
+<span class=''>index 04c73411a..06994adab 100644</span>
+<span class=''>--- a/src/_pytest/mark/expression.py</span>
+<span class=''>+++ b/src/_pytest/mark/expression.py</span>
+<span class='hunk'>@@ -56,6 +56,12 @@ class Token:</span>
+<span class=''>     pos = attr.ib(type=int)</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='add'>+# True, False and None are legal match expression identifiers, but illegal as</span>
+<span class='add'>+# Python identifiers. To fix this, this prefix is added to identifiers in the</span>
+<span class='add'>+# conversion to Python AST.</span>
+<span class='add'>+IDENT_PREFIX = &quot;$&quot;</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class=''> class ParseError(Exception):</span>
+<span class=''>     &quot;&quot;&quot;The expression contains invalid syntax.</span>
+<span class=''> </span>
+<span class='hunk'>@@ -161,7 +167,7 @@ def not_expr(s: Scanner) -&gt; ast.expr:</span>
+<span class=''>         return ret</span>
+<span class=''>     ident = s.accept(TokenType.IDENT)</span>
+<span class=''>     if ident:</span>
+<span class='del'>-        return ast.Name(ident.value, ast.Load())</span>
+<span class='add'>+        return ast.Name(IDENT_PREFIX + ident.value, ast.Load())</span>
+<span class=''>     s.reject((TokenType.NOT, TokenType.LPAREN, TokenType.IDENT))</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='hunk'>@@ -172,7 +178,7 @@ class MatcherAdapter(Mapping[str, bool]):</span>
+<span class=''>         self.matcher = matcher</span>
+<span class=''> </span>
+<span class=''>     def __getitem__(self, key: str) -&gt; bool:</span>
+<span class='del'>-        return self.matcher(key)</span>
+<span class='add'>+        return self.matcher(key[len(IDENT_PREFIX) :])</span>
+<span class=''> </span>
+<span class=''>     def __iter__(self) -&gt; Iterator[str]:</span>
+<span class=''>         raise NotImplementedError()</span>
+<span class=''>diff --git a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py b/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>deleted file mode 100644</span>
+<span class=''>index 46d1446f4..000000000</span>
+<span class=''>--- a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>+++ /dev/null</span>
+<span class='hunk'>@@ -1,10 +0,0 @@</span>
+<span class='del'>-import pytest</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-@pytest.fixture</span>
+<span class='del'>-def spam(spam):</span>
+<span class='del'>-    return spam * 2</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-def test_spam(spam):</span>
+<span class='del'>-    assert spam == &quot;spamspam&quot;</span></pre><p class='muted'>原始 diff：<a href='patches/pytest-dev__pytest-7324.diff'>patches/pytest-dev__pytest-7324.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>3/3</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>58/58</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>102.9</td><td>18</td><td>27</td><td>246,846 / 7,416</td><td>$0.0079</td><td>2 (+8/-12)</td></tr><tr><td><details><summary>pytest-dev__pytest-7571</summary><pre class='diff'><span class=''>diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py</span>
+<span class=''>index 11031f2f2..613ff4bc8 100644</span>
+<span class=''>--- a/src/_pytest/logging.py</span>
+<span class=''>+++ b/src/_pytest/logging.py</span>
+<span class='hunk'>@@ -346,6 +346,7 @@ class LogCaptureFixture:</span>
+<span class=''>         self._item = item</span>
+<span class=''>         # dict of log name -&gt; log level</span>
+<span class=''>         self._initial_logger_levels = {}  # type: Dict[Optional[str], int]</span>
+<span class='add'>+        self._initial_handler_level = None  # type: Optional[int]</span>
+<span class=''> </span>
+<span class=''>     def _finalize(self) -&gt; None:</span>
+<span class=''>         &quot;&quot;&quot;Finalizes the fixture.</span>
+<span class='hunk'>@@ -356,6 +357,8 @@ class LogCaptureFixture:</span>
+<span class=''>         for logger_name, level in self._initial_logger_levels.items():</span>
+<span class=''>             logger = logging.getLogger(logger_name)</span>
+<span class=''>             logger.setLevel(level)</span>
+<span class='add'>+        if self._initial_handler_level is not None:</span>
+<span class='add'>+            self.handler.setLevel(self._initial_handler_level)</span>
+<span class=''> </span>
+<span class=''>     @property</span>
+<span class=''>     def handler(self) -&gt; LogCaptureHandler:</span>
+<span class='hunk'>@@ -434,6 +437,8 @@ class LogCaptureFixture:</span>
+<span class=''>         # save the original log-level to restore it during teardown</span>
+<span class=''>         self._initial_logger_levels.setdefault(logger, logger_obj.level)</span>
+<span class=''>         logger_obj.setLevel(level)</span>
+<span class='add'>+        if self._initial_handler_level is None:</span>
+<span class='add'>+            self._initial_handler_level = self.handler.level</span>
+<span class=''>         self.handler.setLevel(level)</span>
+<span class=''> </span>
+<span class=''>     @contextmanager</span>
+<span class=''>diff --git a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py b/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>deleted file mode 100644</span>
+<span class=''>index 46d1446f4..000000000</span>
+<span class=''>--- a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py</span>
+<span class=''>+++ /dev/null</span>
+<span class='hunk'>@@ -1,10 +0,0 @@</span>
+<span class='del'>-import pytest</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-@pytest.fixture</span>
+<span class='del'>-def spam(spam):</span>
+<span class='del'>-    return spam * 2</span>
+<span class='del'>-</span>
+<span class='del'>-</span>
+<span class='del'>-def test_spam(spam):</span>
+<span class='del'>-    assert spam == &quot;spamspam&quot;</span>
+<span class=''>diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py</span>
+<span class=''>index da5303302..a8377bfc4 100644</span>
+<span class=''>--- a/testing/logging/test_fixture.py</span>
+<span class=''>+++ b/testing/logging/test_fixture.py</span>
+<span class='hunk'>@@ -50,6 +50,24 @@ def test_change_level_undo(testdir):</span>
+<span class=''>     result.stdout.no_fnmatch_line(&quot;*log from test2*&quot;)</span>
+<span class=''> </span>
+<span class=''> </span>
+<span class='add'>+def test_change_level_undo_handler_level(testdir):</span>
+<span class='add'>+    &quot;&quot;&quot;Ensure that the handler&#x27;s level is also restored after the test.&quot;&quot;&quot;</span>
+<span class='add'>+    testdir.makepyfile(</span>
+<span class='add'>+        &quot;&quot;&quot;</span>
+<span class='add'>+        import logging</span>
+<span class='add'>+</span>
+<span class='add'>+        def test1(caplog):</span>
+<span class='add'>+            caplog.set_level(logging.INFO)</span>
+<span class='add'>+            assert caplog.handler.level == logging.INFO</span>
+<span class='add'>+</span>
+<span class='add'>+        def test2(caplog):</span>
+<span class='add'>+            assert caplog.handler.level == logging.NOTSET</span>
+<span class='add'>+    &quot;&quot;&quot;</span>
+<span class='add'>+    )</span>
+<span class='add'>+    result = testdir.runpytest()</span>
+<span class='add'>+    result.assert_outcomes(passed=2)</span>
+<span class='add'>+</span>
+<span class='add'>+</span>
+<span class=''> def test_with_statement(caplog):</span>
+<span class=''>     with caplog.at_level(logging.INFO):</span>
+<span class=''>         logger.debug(&quot;handler DEBUG level&quot;)</span></pre><p class='muted'>原始 diff：<a href='patches/pytest-dev__pytest-7571.diff'>patches/pytest-dev__pytest-7571.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>14/14</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>177.0</td><td>36</td><td>45</td><td>870,886 / 8,766</td><td>$0.0183</td><td>3 (+23/-10)</td></tr>
+</tbody>
+</table>
+<p class="muted">resolved 是 SWE-bench 官方判定；FAIL_TO_PASS 通过率仅作过程分参考；PASS_TO_PASS 用于检查回归。</p>
+</body>
+</html>
