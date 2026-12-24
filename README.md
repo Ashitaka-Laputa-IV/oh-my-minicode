@@ -201,6 +201,10 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`）；`trusted-auto` 相当于预先批准全部调用。`read-only` 也只是工具门禁，不保护敏感文件内容。需要更强隔离时，用 VM 或 sandbox backend。
 
+## 展示页
+
+静态展示页源码在 [`docs/index.html`](docs/index.html)，由 `.github/workflows/pages.yml` 发布到 GitHub Pages。首次使用需在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**；之后 push 到 `main` 自动更新。
+
 ## 开发
 
 ```bash
