@@ -25,6 +25,7 @@ from oh_my_minicode.config import (
     ENV_REQUEST_TIMEOUT,
     Settings,
 )
+from oh_my_minicode.permission import PermissionMode
 
 
 def _install_stubs(
@@ -82,10 +83,14 @@ def _install_stubs(
         path: Path,
         checkpointer: object = None,
         extra_tools: object = None,
+        permission: PermissionMode = PermissionMode.STANDARD,
+        interaction: str = "oneshot",
     ):
         recorded["agent_path"] = path
         recorded["checkpointer"] = checkpointer
         recorded["extra_tools"] = extra_tools
+        recorded["permission"] = permission
+        recorded["interaction"] = interaction
         return "agent"
 
     def fake_load_mcp_tools(path: Path):
@@ -205,6 +210,8 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["redactions"] == ("dummy",)
     assert recorded["decide"] is None
     assert recorded["show_actions"] is False
+    assert recorded["permission"] is PermissionMode.STANDARD
+    assert recorded["interaction"] == "oneshot"
     assert recorded["console"] is not None
     assert recorded["checkpointer"] is recorded["saver"]
     assert recorded["checkpointer_session"] == "custom"
@@ -495,14 +502,24 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "--path",
         "--session",
         "--trace",
-        "--yes",
+        "--permission",
         "OPENCODE_GO_API_KEY",
         ".omn/",
         "shell",
         "审批",
-        "策略",
     ):
         assert expected in text
+    assert "--yes" not in text
+    assert "策略" not in text
+
+
+def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _install_stubs(monkeypatch)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
+
+    assert exc.value.code == 2
 
 
 def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -553,18 +570,6 @@ def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
     assert recorded["checkpointer_session"] == "default"
 
 
-def test_yes_flag_auto_approves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    recorded = _install_stubs(monkeypatch)
-
-    code = cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
-
-    assert code == 0
-    decide = recorded["decide"]
-    assert callable(decide)
-    assert decide({"name": "execute", "args": {}}) is True
-    assert recorded["show_actions"] is False
-
-
 class FakeInput:
     def __init__(self, value: str | None = None, error: Exception | None = None):
         self.value = value
@@ -599,12 +604,8 @@ def test_interactive_requires_stdin_and_stderr_tty(
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
     console = cli._make_console(io.StringIO())
-    decider = cli._make_decider(False, False, console)
+    decider = cli._make_decider(False, console)
     assert decider is None
-
-    auto = cli._make_decider(True, False, console)
-    assert auto is not None
-    assert auto({"name": "execute", "args": {}}) is True
 
 
 @pytest.mark.parametrize("answer", ["y\n", "yes\n", "Y\n", " yes \n"])
@@ -614,7 +615,7 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
@@ -622,23 +623,33 @@ def test_tty_decider_accepts_yes(
     assert "批准执行？[y/N]" in captured.err
 
 
-def test_tty_decider_rejects_with_reason(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(" N: 请先给出方案，不要修改文件 \n"))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (" 请先给出方案，不要修改文件 \n", "请先给出方案，不要修改文件"),
+        ("all\n", "all"),
+        ("是\n", "是"),
+    ],
+)
+def test_tty_decider_treats_other_text_as_rejection_reason(
+    answer: str,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
-    assert decider({"name": "execute", "args": {}}) == "请先给出方案，不要修改文件"
+    assert decider({"name": "execute", "args": {}}) == reason
 
 
-@pytest.mark.parametrize(
-    "answer", ["\n", "n\n", "no\n", "n:\n", "N:  \n", "all\n", "是\n"]
-)
-def test_tty_decider_rejects_other_answers(
+@pytest.mark.parametrize("answer", ["\n", " \n", "n\n", "N\n", "no\n", "NO\n"])
+def test_tty_decider_rejects_without_reason(
     answer: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -646,7 +657,7 @@ def test_tty_decider_rejects_other_answers(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -655,7 +666,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(False, True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli._make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -689,7 +700,7 @@ def test_non_tty_prints_startup_notice(
     captured = capsys.readouterr()
     assert code == 0
     assert "非交互环境" in captured.err
-    assert " --yes " in captured.err
+    assert "--yes" not in captured.err
 
 
 def test_interactive_main_wires_decider_and_actions(
@@ -707,6 +718,7 @@ def test_interactive_main_wires_decider_and_actions(
     assert callable(decide)
     assert decide({"name": "execute", "args": {}}) is True
     assert recorded["show_actions"] is True
+    assert recorded["interaction"] == "oneshot"
     captured = capsys.readouterr()
     assert "final" in captured.out
     assert "批准执行？[y/N]" in captured.err
@@ -959,6 +971,7 @@ def test_interactive_main_runs_repl(
     assert recorded["task"] == "hello"
     assert recorded["deleted_thread"] == "s"
     assert recorded["show_actions"] is True
+    assert recorded["interaction"] == "repl"
     assert "final" in capsys.readouterr().out
 
 
@@ -988,6 +1001,50 @@ def test_main_passes_mcp_tools_to_agent(
     assert code == 0
     assert recorded["mcp_path"] == tmp_path.resolve()
     assert recorded["extra_tools"] == ["mcp-tool"]
+
+
+def test_main_read_only_skips_mcp_and_wires_agent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+
+    code = cli.main(
+        [
+            "--path",
+            str(tmp_path),
+            "--task",
+            "review",
+            "--permission",
+            "read-only",
+        ]
+    )
+
+    assert code == 0
+    assert recorded["permission"] is PermissionMode.READ_ONLY
+    assert recorded["extra_tools"] == []
+    assert "mcp_path" not in recorded
+
+
+def test_main_trusted_auto_wires_agent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    recorded = _install_stubs(monkeypatch)
+
+    code = cli.main(
+        [
+            "--path",
+            str(tmp_path),
+            "--task",
+            "change",
+            "--permission",
+            "trusted-auto",
+        ]
+    )
+
+    assert code == 0
+    assert recorded["permission"] is PermissionMode.TRUSTED_AUTO
 
 
 def test_main_reports_mcp_setup_error(
@@ -1032,15 +1089,11 @@ def test_acp_is_mutually_exclusive_with_task_and_interactive(
     assert exc.value.code == 2
 
 
-def test_acp_rejects_yes_and_trace(
+def test_acp_rejects_trace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
-
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["--acp", "--path", str(tmp_path), "--yes"])
-    assert exc.value.code == 2
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--acp", "--path", str(tmp_path), "--trace"])
@@ -1080,6 +1133,7 @@ def test_acp_dispatches_to_serve(
         extra_tools: list[Any],
         *,
         settings: Any = None,
+        permission: PermissionMode = PermissionMode.STANDARD,
     ) -> int:
         calls.append((path, api_key, extra_tools))
         return 0
@@ -1093,6 +1147,39 @@ def test_acp_dispatches_to_serve(
     assert calls == [(tmp_path.resolve(), "dummy", [])]
     assert captured.out == ""
     assert "非交互环境" not in captured.err
+
+
+def test_acp_read_only_skips_mcp_and_wires_serve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    monkeypatch.setattr(
+        cli,
+        "load_mcp_tools",
+        lambda _path: pytest.fail("read-only must not connect MCP servers"),
+    )
+    seen: list[PermissionMode] = []
+
+    async def fake_serve(
+        path: Path,
+        api_key: str,
+        extra_tools: list[Any],
+        *,
+        settings: Any = None,
+        permission: PermissionMode = PermissionMode.STANDARD,
+    ) -> int:
+        seen.append(permission)
+        return 0
+
+    monkeypatch.setattr(acp_server, "serve", fake_serve)
+
+    code = cli.main(
+        ["--acp", "--path", str(tmp_path), "--permission", "read-only"]
+    )
+
+    assert code == 0
+    assert seen == [PermissionMode.READ_ONLY]
 
 
 def test_acp_passes_mcp_tools_to_serve(
@@ -1110,6 +1197,7 @@ def test_acp_passes_mcp_tools_to_serve(
         extra_tools: list[Any],
         *,
         settings: Any = None,
+        permission: PermissionMode = PermissionMode.STANDARD,
     ) -> int:
         calls.append(extra_tools)
         return 0
@@ -1155,6 +1243,7 @@ def test_acp_error_maps_to_exit_one(
         extra_tools: list[Any],
         *,
         settings: Any = None,
+        permission: PermissionMode = PermissionMode.STANDARD,
     ) -> int:
         raise RuntimeError("boom")
 

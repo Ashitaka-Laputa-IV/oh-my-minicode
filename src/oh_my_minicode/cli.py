@@ -35,6 +35,7 @@ from oh_my_minicode.config import (
 from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.mcp import load_mcp_tools
 from oh_my_minicode.paths import OMN_DIR_NAME
+from oh_my_minicode.permission import PermissionMode
 
 
 def _package_version() -> str:
@@ -52,15 +53,14 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
             f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>-<hash>.sqlite 下，并已被 git 忽略。"
-            "execute 工具在主机上以你的权限运行 shell 命令，并受固定策略限制；"
-            ".env/.git 由文件权限保护。这不是沙箱。"
-            f"{'、'.join(GATED_TOOLS)} 会先暂停等待审批；"
-            "非终端环境默认拒绝，--yes 自动批准。"
-            f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具会自动加载，"
-            "并和受控工具一样审批。"
+            "execute 工具在主机上以你的权限运行 shell 命令；这不是沙箱。"
+            f"standard 模式下 {'、'.join(GATED_TOOLS)} 会先暂停等待审批，"
+            "非终端环境默认拒绝；trusted-auto 全部批准。"
+            f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具在非 read-only 模式加载，"
+            "并和受控工具一样按权限模式处理。"
             "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
             "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
-            "不能与 --yes/--trace 同用。"
+            "不能与 --trace 同用。"
             "退出码：0 正常结束，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
@@ -80,9 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="用 Tracekit 记录并签名本次运行（默认关闭）。",
     )
     parser.add_argument(
-        "--yes",
-        action="store_true",
-        help="自动批准需要审批的工具调用；只对本次运行有效。",
+        "--permission",
+        type=PermissionMode,
+        choices=list(PermissionMode),
+        default=PermissionMode.STANDARD,
+        help="权限模式：read-only 只读、standard 审批（默认）、trusted-auto 全部批准。",
     )
     parser.add_argument(
         "--version",
@@ -173,19 +175,16 @@ def _print_error(console: Console, message: str) -> None:
 
 
 def _make_decider(
-    auto_approve: bool,
     interactive: bool,
     console: Console,
 ) -> Callable[[dict[str, Any]], bool | str] | None:
-    if auto_approve:
-        return lambda _action: True
     if not interactive:
         return None
 
     def decide(_action: dict[str, Any]) -> bool | str:
         try:
             console.print(
-                "批准执行？[y/N]（可输入 n: 原因拒绝） ",
+                "批准执行？[y/N]（其他输入作为拒绝理由） ",
                 end="",
                 markup=False,
                 highlight=False,
@@ -198,10 +197,11 @@ def _make_decider(
         if answer == "":
             raise ApprovalAborted("approval aborted")
         answer = answer.strip()
-        prefix, separator, reason = answer.partition(":")
-        if separator and prefix.strip().casefold() == "n":
-            return reason.strip() or False
-        return answer.casefold() in {"y", "yes"}
+        if answer.casefold() in {"y", "yes"}:
+            return True
+        if answer.casefold() in {"", "n", "no"}:
+            return False
+        return answer
 
     return decide
 
@@ -296,24 +296,26 @@ def main(argv: list[str] | None = None) -> int:
         _print_error(err_console, f"{settings.api_key_env} is not set")
         return 2
 
-    if args.acp:
-        if args.yes:
-            parser.error("--yes cannot be used with --acp")
-        if args.trace:
-            parser.error("--trace cannot be used with --acp")
+    if args.acp and args.trace:
+        parser.error("--trace cannot be used with --acp")
 
     tty = _is_interactive()
     if args.interactive and not tty:
         parser.error("-i/--interactive requires a terminal on stdin and stderr")
-    if not args.acp and not args.yes and not tty:
+    if not args.acp and not tty and args.permission is PermissionMode.STANDARD:
         err_console.print(
-            "[dim]非交互环境：需要审批的工具会被拒绝；使用 --yes 自动批准。[/]",
+            "[dim]非交互环境：需要审批的工具会被拒绝。[/]",
             highlight=False,
         )
-    decide = _make_decider(args.yes, tty, err_console)
+    decide = _make_decider(tty, err_console)
 
     try:
-        mcp_tools = load_mcp_tools(path)
+        # read-only 不连接 MCP server，避免启动阶段就产生网络调用。
+        mcp_tools = (
+            []
+            if args.permission is PermissionMode.READ_ONLY
+            else load_mcp_tools(path)
+        )
     except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
         _print_error(err_console, str(exc))
         return 2
@@ -323,7 +325,13 @@ def main(argv: list[str] | None = None) -> int:
             from oh_my_minicode import acp_server
 
             return asyncio.run(
-                acp_server.serve(path, api_key, mcp_tools, settings=settings)
+                acp_server.serve(
+                    path,
+                    api_key,
+                    mcp_tools,
+                    settings=settings,
+                    permission=args.permission,
+                )
             )
         trace_handle = None
         if args.trace:
@@ -339,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
                 path,
                 checkpointer=checkpointer,
                 extra_tools=mcp_tools,
+                permission=args.permission,
+                interaction="repl" if args.interactive else "oneshot",
             )
 
             def run_turn(task: str) -> str:
@@ -348,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                     config,
                     redactions=(api_key,),
                     decide=decide,
-                    show_actions=tty and not args.yes,
+                    show_actions=tty,
                     console=out_console,
                     approval_console=err_console,
                 )

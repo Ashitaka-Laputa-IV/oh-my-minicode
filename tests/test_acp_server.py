@@ -22,6 +22,7 @@ from oh_my_minicode.acp_server import (
     serve,
 )
 from oh_my_minicode.config import Settings
+from oh_my_minicode.permission import PermissionMode
 
 
 def _message_text(message: Any) -> str:
@@ -43,6 +44,7 @@ def _server(
     model: Any,
     *,
     extra_tools: Any = (),
+    permission: PermissionMode = PermissionMode.STANDARD,
 ) -> OmnAcpServer:
     return build_acp_server(
         tmp_path,
@@ -50,6 +52,7 @@ def _server(
         saver,
         model_factory=lambda: model,
         extra_tools=extra_tools,
+        permission=permission,
     )
 
 
@@ -218,6 +221,42 @@ def test_write_permission_reject_has_no_side_effect(tmp_path: Path):
             assert response.stop_reason == "end_turn"
             assert not (tmp_path / "marker.txt").exists()
             assert client.permission_requests
+
+    asyncio.run(scenario())
+
+
+def test_read_only_acp_denies_write_without_permission_card(tmp_path: Path):
+    async def scenario() -> None:
+        async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "acp.sqlite")) as saver:
+            await saver.setup()
+            agent = _server(
+                tmp_path,
+                saver,
+                FakeModel(
+                    responses=[
+                        _tool_call(
+                            "write_file",
+                            {"file_path": "/marker.txt", "content": "x"},
+                            "c1",
+                        ),
+                        _final("done"),
+                    ]
+                ),
+                permission=PermissionMode.READ_ONLY,
+            )
+            client = RecordingClient()
+            client.queue_permission("approve_always")
+            agent.on_connect(client)
+            session = await agent.new_session(cwd=str(tmp_path))
+
+            response = await agent.prompt(
+                session_id=session.session_id,
+                prompt=[TextContentBlock(type="text", text="write")],
+            )
+
+            assert response.stop_reason == "end_turn"
+            assert not (tmp_path / "marker.txt").exists()
+            assert client.permission_requests == []
 
     asyncio.run(scenario())
 
@@ -449,7 +488,7 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
     seen: list[Any] = []
 
     def recording_build_agent(*args: Any, **kwargs: Any) -> object:
-        seen.append(kwargs.get("extra_tools"))
+        seen.append(kwargs)
         return real_build_agent(*args, **kwargs)
 
     monkeypatch.setattr(acp_server, "build_agent", recording_build_agent)
@@ -468,7 +507,9 @@ def test_build_acp_server_forwards_extra_tools(tmp_path: Path, monkeypatch: pyte
 
     asyncio.run(scenario())
 
-    assert seen == [[tool]]
+    assert len(seen) == 1
+    assert seen[0]["extra_tools"] == [tool]
+    assert seen[0]["interaction"] == "acp"
 
 
 def test_serve_rejects_linked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

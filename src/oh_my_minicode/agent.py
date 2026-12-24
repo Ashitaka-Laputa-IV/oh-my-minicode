@@ -1,10 +1,8 @@
 import hashlib
 import json
 import os
-import platform
 import re
 import sys
-import textwrap
 import unicodedata
 import uuid
 from collections.abc import Callable, Generator, Sequence
@@ -13,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import (
-    FilesystemPermission,
     HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
@@ -34,9 +31,24 @@ from rich.markup import escape
 
 from oh_my_minicode import paths
 from oh_my_minicode.config import Settings
-from oh_my_minicode.constants import GATED_TOOLS
-from oh_my_minicode.middleware import ShellPolicyMiddleware
-from oh_my_minicode.policy import check_command
+from oh_my_minicode.constants import (
+    EXECUTE_MAX_OUTPUT_BYTES,
+    EXECUTE_TIMEOUT_SECONDS,
+    GATED_TOOLS,
+)
+from oh_my_minicode.permission import (
+    PermissionDecision,
+    PermissionMiddleware,
+    PermissionMode,
+    decide_tool,
+)
+from oh_my_minicode.prompts import (
+    EXECUTE_DESCRIPTION,
+    READ_ONLY_EXECUTE_DESCRIPTION,
+    Interaction,
+    PromptContext,
+    build_system_prompt,
+)
 
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
@@ -91,14 +103,13 @@ SHELL_ENV_ALLOWLIST = {
 
 MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
 
-EXECUTE_DESCRIPTION = (
-    "在主机上执行 shell 命令，工作目录为工作区根目录。"
-    "这不是隔离的沙箱：命令以调用者的权限运行。"
-    "执行前会经过策略检查；破坏性删除、推 main/强推、丢弃未提交修改、"
-    f"读写取密钥/环境变量、git、{paths.OMN_DIR_NAME}/和提权等会被拒绝。"
-    "策略拒绝是最终结果：不要重试同一条命令，也不要换工具绕过；"
-    "换一种安全的做法，或让用户手动执行。"
-    "请使用主机路径或相对于工作区根目录的路径。"
+AUTO_REJECT_MESSAGE = (
+    "当前会话没有可用的审批（非交互环境），这个工具调用被自动拒绝，未执行。"
+    "不要原样重试；改用无需审批的方式，或向用户说明被阻塞的操作和原因。"
+)
+USER_REJECT_MESSAGE = (
+    "用户拒绝了这次工具调用，未执行。不要原样重试或绕过；"
+    "调整方案，或询问用户下一步。"
 )
 
 
@@ -119,12 +130,15 @@ class InterruptionRecoveryError(RuntimeError):
 
 
 def _approval_gate(
+    permission: PermissionMode = PermissionMode.STANDARD,
     extra_tool_names: Sequence[str] = (),
 ) -> dict[str, dict[str, list[str]]]:
-    """生成 deepagents 的 interrupt_on 配置：受控工具只允许批准或拒绝。"""
+    """生成 deepagents 的 interrupt_on 配置：只有 ask 决策进入审批。"""
     return {
         name: {"allowed_decisions": ["approve", "reject"]}
         for name in (*GATED_TOOLS, *extra_tool_names)
+        if decide_tool(permission, name, extra_tool_names)
+        is PermissionDecision.ASK
     }
 
 
@@ -158,10 +172,15 @@ def shell_env() -> dict[str, str]:
 
 def build_backend(resolved_path: Path) -> CompositeBackend:
     return CompositeBackend(
-        default=LocalShellBackend(root_dir=resolved_path, env=shell_env(), inherit_env=False),
+        default=LocalShellBackend(
+            root_dir=resolved_path,
+            env=shell_env(),
+            inherit_env=False,
+            timeout=EXECUTE_TIMEOUT_SECONDS,
+            max_output_bytes=EXECUTE_MAX_OUTPUT_BYTES,
+        ),
         routes={
-            # permissions 不允许和可执行 default 共存，除非所有 permission
-            # 路径都在 route 下；所以文件工具单独走 `/` route，execute 留在默认 backend。
+            # 文件工具单独走 `/` route，execute 留在默认 backend。
             "/": FilesystemBackend(root_dir=resolved_path, virtual_mode=True),
             paths.LARGE_TOOL_RESULTS_PATH: StateBackend(),
             paths.CONVERSATION_HISTORY_PATH: StateBackend(),
@@ -177,42 +196,16 @@ def build_memory(backend: CompositeBackend) -> MemoryMiddleware:
     )
 
 
-def build_system_prompt(resolved_path: Path) -> str:
-    shell = "cmd.exe" if platform.system() == "Windows" else "the host shell"
-    return textwrap.dedent(
-        f"""\
-        你是一个最小的单次运行编码代理。
-
-        工作区根目录是 {resolved_path}。
-        你运行在 {platform.system()} ({sys.platform}) 上；命令使用 {shell}。
-
-        文件工具：
-        - 只接受以 `/` 开头的虚拟工作区路径。
-        - 例如 `/src/app.py` 表示 {resolved_path / 'src' / 'app.py'}。
-        - 不要把 `C:\\Users\\...` 这类宿主绝对路径传给文件工具；它们会被拒绝。
-        - 调用文件工具时必须显式给出路径：`ls`/`read_file` 给完整路径，`glob`/`grep` 的 `path` 不能省略，根目录写 `/`；不要依赖默认值。
-        - execute 工具在工作区根目录启动，并使用宿主路径，包括绝对路径。
-
-        命令是非交互式的。不要等待 stdin、向用户提问或在回答里请求批准。
-        {"、".join(GATED_TOOLS)} 由外层客户端在执行前处理审批；交互环境会询问用户，非交互或自动批准模式可能直接执行。
-        MCP 工具名以 server_ 开头，属于外部服务；它们同样由外层客户端审批。
-        工具被拒绝时，不要重试同一调用，也不要用另一个工具绕过；改用不绕过审批的做法，或给出最终回答。
-        不要读取或打印 API 密钥、token、.env 文件、凭据或私钥。
-        当某个子任务受益于隔离时，可以通过 task 工具使用一个通用子代理。
-        直接开始工作，最后给出简洁的最终答案。
-        """
-    )
-
-
 def build_agent(
     model: ChatLiteLLM,
     resolved_path: Path,
     checkpointer: Any = None,
     *,
-    use_approval: bool = True,
     extra_tools: Sequence[Any] | None = None,
+    permission: PermissionMode = PermissionMode.STANDARD,
+    interaction: Interaction = "oneshot",
 ):
-    if use_approval and checkpointer is None:
+    if permission is PermissionMode.STANDARD and checkpointer is None:
         raise ValueError("approval gate requires a checkpointer")
     extra_tools = list(extra_tools or ())
     extra_tool_names = [str(getattr(tool, "name", "")) for tool in extra_tools]
@@ -222,70 +215,55 @@ def build_agent(
         raise ValueError("extra tool names must be unique")
     backend = build_backend(resolved_path)
     memory = build_memory(backend)
-    shell_policy = ShellPolicyMiddleware(resolved_path)
     # 暴漏 compact 工具, 让 agent 能够主动压缩上下文
     compact = create_summarization_tool_middleware(model, backend)
-    system_prompt = build_system_prompt(resolved_path)
+    context = PromptContext(
+        workspace=resolved_path,
+        permission=permission,
+        interaction=interaction,
+        has_mcp=bool(extra_tools),
+    )
+    system_prompt = build_system_prompt(context)
+    subagent_prompt = build_system_prompt(
+        PromptContext(
+            workspace=resolved_path,
+            permission=permission,
+            interaction="oneshot",
+            role="subagent",
+            has_mcp=bool(extra_tools),
+        )
+    )
+    policy = PermissionMiddleware(permission, extra_tool_names)
     # 只在工作区有 skills/ 时启用；否则 SkillsMiddleware 会把缺失目录警告
     # 注入每次模型调用的系统提示词。
     skills = [paths.SKILLS_PATH] if (resolved_path / "skills").is_dir() else None
     subagent = {
         "name": "general-purpose",
         "description": "用于隔离子任务的通用子代理。",
-        "system_prompt": system_prompt,
-        "middleware": [memory, shell_policy],
+        "system_prompt": subagent_prompt,
+        "middleware": [memory, policy],
     }
     if skills is not None:
         subagent["skills"] = skills
     # ChatLiteLLM 上报的 ls_provider 是 `litellm`，deepagents 按它匹配 profile。
+    execute_description = (
+        READ_ONLY_EXECUTE_DESCRIPTION
+        if permission is PermissionMode.READ_ONLY
+        else EXECUTE_DESCRIPTION
+    )
     register_harness_profile(
         "litellm",
-        HarnessProfile(tool_description_overrides={"execute": EXECUTE_DESCRIPTION}),
+        HarnessProfile(tool_description_overrides={"execute": execute_description}),
     )
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
         tools=extra_tools or None,
         backend=backend,
-        permissions=[
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env.example",
-                    "/.env.sample",
-                    "/.env.template",
-                    "/**/.env.example",
-                    "/**/.env.sample",
-                    "/**/.env.template",
-                ],
-                mode="allow",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/**/.env", "/**/.env.*", "/**/.git/**"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read"],
-                paths=["/.env.*"],
-                mode="deny",
-            ),
-            FilesystemPermission(
-                operations=["read", "write"],
-                paths=[
-                    "/.env",
-                    "/.git",
-                    "/.git/**",
-                    paths.OMN_VIRTUAL_PATH,
-                    f"{paths.OMN_VIRTUAL_PATH}/**",
-                ],
-                mode="deny",
-            ),
-        ],
-        middleware=[memory, shell_policy, compact],
+        middleware=[memory, compact, policy],
         skills=skills,
         subagents=[subagent],
-        interrupt_on=_approval_gate(extra_tool_names) if use_approval else None,
+        interrupt_on=_approval_gate(permission, extra_tool_names) or None,
         checkpointer=checkpointer,
         debug=False,
     )
@@ -532,55 +510,42 @@ def _decisions_for(
             args = {}
 
         display_name = escape(_sanitize_display(name))
-        policy_reason = None
-        if name == "execute":
-            command = args.get("command")
-            if isinstance(command, str):
-                policy_reason = check_command(command, Path("."))
+        if show_actions and decide is not None:
+            console.print(
+                f"[bold yellow]\\[{index}/{len(actions)}][/] "
+                f"[yellow]需要批准：[/][bold]{display_name}[/]"
+            )
+            for line in _format_action(name, args, redactions):
+                console.print(
+                    _sanitize_display(line), style="dim", markup=False
+                )
 
-        if policy_reason is not None:
-            approved = False
-            console.print(f"[red]rejected (policy)[/]: {display_name}")
-            decision = {"type": "reject", "message": policy_reason}
+        result = False if decide is None else decide(action)
+        if not isinstance(result, (bool, str)) or (
+            isinstance(result, str) and not result.strip()
+        ):
+            raise InvalidApprovalRequestError(
+                "approver returned an invalid decision"
+            )
+        approved = result is True
+        reason = result.strip() if isinstance(result, str) else None
+
+        if decide is None:
+            console.print(
+                f"[red]rejected (non-interactive)[/]: {display_name}"
+            )
         else:
-            if show_actions and decide is not None:
-                console.print(
-                    f"[bold yellow]\\[{index}/{len(actions)}][/] "
-                    f"[yellow]需要批准：[/][bold]{display_name}[/]"
-                )
-                for line in _format_action(name, args, redactions):
-                    console.print(
-                        _sanitize_display(line), style="dim", markup=False
-                    )
+            color = "green" if approved else "red"
+            word = "approved" if approved else "rejected"
+            console.print(f"[{color}]{word}[/]: {display_name}")
 
-            result = False if decide is None else decide(action)
-            if not isinstance(result, (bool, str)) or (
-                isinstance(result, str) and not result.strip()
-            ):
-                raise InvalidApprovalRequestError(
-                    "approver returned an invalid decision"
-                )
-            approved = result is True
-            reason = result.strip() if isinstance(result, str) else None
-
-            if decide is None:
-                console.print(
-                    f"[red]rejected (non-interactive)[/]: {display_name}"
-                )
-            else:
-                color = "green" if approved else "red"
-                word = "approved" if approved else "rejected"
-                console.print(f"[{color}]{word}[/]: {display_name}")
-
-            decision = {"type": "approve" if approved else "reject"}
-            if reason is not None:
-                decision["message"] = reason
-            elif decide is None:
-                decision["message"] = (
-                    "Rejected automatically because this session is not "
-                    "interactive and --yes was not passed. The tool was not "
-                    "executed. Do not retry unless the user asks."
-                )
+        decision = {"type": "approve" if approved else "reject"}
+        if reason is not None:
+            decision["message"] = reason
+        elif decide is None:
+            decision["message"] = AUTO_REJECT_MESSAGE
+        elif not approved:
+            decision["message"] = USER_REJECT_MESSAGE
         decisions.append(decision)
 
     for action, review, decision in zip(actions, configs, decisions):

@@ -13,6 +13,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from oh_my_minicode.agent import build_agent, build_model, ensure_omn_dir
 from oh_my_minicode.config import Settings
+from oh_my_minicode.permission import PermissionMode
 
 
 def _validate_request(
@@ -120,6 +121,7 @@ def build_acp_server(
     model_factory: Callable[[], Any] | None = None,
     extra_tools: Sequence[Any] = (),
     settings: Settings | None = None,
+    permission: PermissionMode = PermissionMode.STANDARD,
 ) -> OmnAcpServer:
     """构造 ACP server；saver、extra_tools 由调用方提供。"""
     workspace = workspace.resolve()
@@ -136,6 +138,8 @@ def build_acp_server(
             workspace,
             checkpointer=saver,
             extra_tools=extra_tools,
+            permission=permission,
+            interaction="acp",
         )
 
     return OmnAcpServer(graph_factory, workspace=workspace)
@@ -199,6 +203,7 @@ async def serve(
     extra_tools: Sequence[Any] = (),
     *,
     settings: Settings | None = None,
+    permission: PermissionMode = PermissionMode.STANDARD,
 ) -> int:
     """在 stdio 上运行 ACP server；extra_tools 为工作区 MCP 工具，正常 EOF 返回 0。"""
     workspace = workspace.resolve()
@@ -225,6 +230,7 @@ async def serve(
                 saver,
                 extra_tools=extra_tools,
                 settings=settings,
+                permission=permission,
             )
             await run_agent(server)
     return 0

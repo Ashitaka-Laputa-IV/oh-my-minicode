@@ -31,6 +31,8 @@ from oh_my_minicode.agent import (
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
+from oh_my_minicode.constants import EXECUTE_MAX_OUTPUT_BYTES, EXECUTE_TIMEOUT_SECONDS
+from oh_my_minicode.permission import PermissionMode
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -127,7 +129,7 @@ def test_litellm_harness_profile_overrides_execute_description(
         "session-a",
         Settings(model="opencode_go/another-model"),
     )
-    agent = build_agent(model, tmp_path, use_approval=False)
+    agent = build_agent(model, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     execute = next(
@@ -138,7 +140,7 @@ def test_litellm_harness_profile_overrides_execute_description(
 
 def test_agent_binds_shell_and_task_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
@@ -147,7 +149,7 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
 def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
@@ -163,7 +165,7 @@ def _echo_tool() -> StructuredTool:
 
 def test_agent_binds_extra_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False, extra_tools=[_echo_tool()])
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[_echo_tool()])
     _run(agent, "hello")
 
     assert "srv_echo" in {_tool_name(tool) for tool in fake.bound_tools}
@@ -173,39 +175,41 @@ def test_agent_rejects_nameless_or_duplicate_extra_tools(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
 
     with pytest.raises(ValueError, match="must have names"):
-        build_agent(fake, tmp_path, use_approval=False, extra_tools=[object()])
+        build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[object()])
 
     tool = _echo_tool()
     with pytest.raises(ValueError, match="unique"):
-        build_agent(fake, tmp_path, use_approval=False, extra_tools=[tool, tool])
+        build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO, extra_tools=[tool, tool])
 
 
 def test_execute_description_describes_host_shell(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     execute = next(tool for tool in fake.bound_tools if _tool_name(tool) == "execute")
-    description = _tool_description(execute).lower()
-    assert "主机" in description
+    description = _tool_description(execute)
+    assert "宿主" in description
     assert "不是隔离的沙箱" in description
-    assert "策略" in description
-    assert "不要重试" in description
+    assert "新的 shell" in description
+    assert str(EXECUTE_TIMEOUT_SECONDS) in description
+    assert str(EXECUTE_MAX_OUTPUT_BYTES) in description
 
 
 def test_system_prompt_contains_workspace_contract(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
     assert str(tmp_path) in system
-    assert "非交互" in system
-    assert "审批" in system
-    assert "不要重试" in system
-    assert "/src/app.py" in system
+    assert "通用编码代理" in system
+    assert "trusted-auto" in system
+    assert "不要向用户提问" in system
+    assert "验证" in system
+    assert "虚拟工作区路径" in system
     assert "宿主绝对路径" in system
-    assert "glob`/`grep" in system or ("glob" in system and "不能省略" in system)
+    assert "glob" in system and "不能省略" in system
     assert "api 密钥" in system.lower()
     assert platform.system() in system or sys.platform in system
     assert any(isinstance(message, HumanMessage) and message.content == "hello" for message in fake.seen_messages[0])
@@ -214,7 +218,7 @@ def test_system_prompt_contains_workspace_contract(tmp_path: Path):
 def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
     (tmp_path / "AGENTS.md").write_text("PROJECT-SENTINEL", encoding="utf-8")
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -225,7 +229,7 @@ def test_agents_md_memory_is_loaded_without_edit_instruction(tmp_path: Path):
 
 def test_missing_agents_md_is_skipped(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "hello")
 
     assert final == "done"
@@ -287,7 +291,7 @@ def test_skills_are_listed_and_reloaded_between_runs(tmp_path: Path):
 
 def test_no_skills_directory_adds_no_skill_prompt(tmp_path: Path):
     fake = FakeModel(responses=[_final()])
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _run(agent, "hello")
 
     system = _system_text(fake.seen_messages[0])
@@ -313,7 +317,7 @@ def test_virtual_and_host_paths_bridge_both_directions(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "bridge")
 
     assert (tmp_path / "probe.txt").read_text(encoding="utf-8") == "SENTINEL-A"
@@ -342,7 +346,7 @@ def test_execute_uses_allowlisted_environment_and_working_directory(
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "environment")
 
     assert str(tmp_path) in progress
@@ -373,7 +377,7 @@ def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, progress = _run(agent, "fail")
 
     assert final == "done"
@@ -388,7 +392,7 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "artifact")
 
     assert "-> write_file" in progress
@@ -432,7 +436,7 @@ def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
 
     _, progress = _run(agent, "read")
 
@@ -450,7 +454,7 @@ def test_progress_escapes_terminal_control_characters(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
 
     _, progress = _run(agent, "run")
 
@@ -629,7 +633,7 @@ def test_host_absolute_file_path_is_rejected(tmp_path: Path):
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     _, progress = _run(agent, "host path")
 
     assert "virtual paths" in progress.lower() or "not supported" in progress.lower()
@@ -753,13 +757,14 @@ def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path
             _final("done"),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUBAGENT-SENTINEL" in subagent_system
-    assert "非交互" in subagent_system
+    assert "通用编码代理" in subagent_system
+    assert "`task` 子代理" not in subagent_system
 
 
 def test_general_purpose_subagent_sees_skills(tmp_path: Path):
@@ -771,22 +776,13 @@ def test_general_purpose_subagent_sees_skills(tmp_path: Path):
             _final("done"),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, _ = _run(agent, "delegate")
 
     assert final == "done"
     subagent_system = _system_text(fake.seen_messages[1])
     assert "SUB-SKILL-SENTINEL" in subagent_system
     assert "/skills/sub-skill/SKILL.md" in subagent_system
-
-
-def _tool_messages(fake: FakeModel, name: str) -> list[ToolMessage]:
-    return [
-        message
-        for messages in fake.seen_messages
-        for message in messages
-        if isinstance(message, ToolMessage) and message.name == name
-    ]
 
 
 def test_build_backend_uses_composite_backend(tmp_path: Path):
@@ -820,138 +816,39 @@ def test_file_route_supports_non_read_tools(tmp_path: Path):
     assert backend.read("/app.py").file_data["content"] == "CHANGED"
 
 
-def test_file_permissions_deny_env_and_root_delete(tmp_path: Path):
+def test_file_tools_have_no_builtin_path_denials(tmp_path: Path):
     (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
-    (tmp_path / ".env.local").write_text("LOCAL=1", encoding="utf-8")
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "config").write_text("[core]", encoding="utf-8")
-    (tmp_path / "apps").mkdir()
-    (tmp_path / "apps" / ".env").write_text("NESTED=1", encoding="utf-8")
-    (tmp_path / "apps" / ".git").mkdir()
-    (tmp_path / "apps" / ".git" / "config").write_text("[nested]", encoding="utf-8")
     fake = FakeModel(
         responses=[
             _tool_call("read_file", {"file_path": "/.env"}, "c1"),
-            _tool_call("read_file", {"file_path": "/.env.local"}, "c2"),
-            _tool_call("read_file", {"file_path": "/.git/config"}, "c3"),
-            _tool_call("read_file", {"file_path": "/apps/.env"}, "c4"),
-            _tool_call("read_file", {"file_path": "/apps/.git/config"}, "c5"),
-            _tool_call("write_file", {"file_path": "/.env", "content": "X=1"}, "c6"),
-            _tool_call("write_file", {"file_path": "/.git/config", "content": "x"}, "c7"),
-            _tool_call("delete", {"file_path": "/"}, "c8"),
+            _tool_call("read_file", {"file_path": "/.git/config"}, "c2"),
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
     final, progress = _run(agent, "files")
 
     assert final == "done"
-    assert "permission denied" in progress.lower()
-    read_messages = {
-        message.tool_call_id: message for message in _tool_messages(fake, "read_file")
-    }
-    assert len(read_messages) == 5
-    assert all(message.status == "error" for message in read_messages.values())
-    for secret in ("SECRET=1", "LOCAL=1", "[core]", "NESTED=1", "[nested]"):
-        assert secret not in progress
-    assert tmp_path.exists()
-    assert (tmp_path / ".env").read_text(encoding="utf-8") == "SECRET=1"
-    assert (tmp_path / ".git" / "config").read_text(encoding="utf-8") == "[core]"
-    assert (tmp_path / "apps" / ".env").read_text(encoding="utf-8") == "NESTED=1"
+    assert "SECRET=1" in progress
+    assert "[core]" in progress
 
 
-def test_file_permissions_allow_build_and_example(tmp_path: Path):
-    (tmp_path / "build").mkdir()
-    (tmp_path / "build" / "out.txt").write_text("BUILD-OK", encoding="utf-8")
-    (tmp_path / ".env.example").write_text("EXAMPLE=1", encoding="utf-8")
-    (tmp_path / "apps").mkdir()
-    (tmp_path / "apps" / ".env.example").write_text("NESTED-EXAMPLE=1", encoding="utf-8")
-    fake = FakeModel(
-        responses=[
-            _tool_call("read_file", {"file_path": "/build/out.txt"}, "c1"),
-            _tool_call("read_file", {"file_path": "/.env.example"}, "c2"),
-            _tool_call("read_file", {"file_path": "/apps/.env.example"}, "c3"),
-            _tool_call("delete", {"file_path": "/build"}, "c4"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, use_approval=False)
-    final, progress = _run(agent, "files")
-
-    assert final == "done"
-    assert "BUILD-OK" in progress
-    assert "EXAMPLE=1" in progress
-    assert "NESTED-EXAMPLE=1" in progress
-    assert not (tmp_path / "build").exists()
-
-
-def test_subagent_inherits_file_permissions(tmp_path: Path):
-    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
-    fake = FakeModel(
-        responses=[
-            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
-            _tool_call("read_file", {"file_path": "/.env"}, "c2"),
-            _final("subdone"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, use_approval=False)
-    final, _ = _run(agent, "delegate")
-
-    assert final == "done"
-    read_results = _tool_messages(fake, "read_file")
-    assert any("permission denied" in message.content.lower() for message in read_results)
-
-
-def test_main_agent_execute_denial_is_a_tool_error(tmp_path: Path):
-    marker = tmp_path / "marker"
+def test_shell_commands_have_no_builtin_denials(tmp_path: Path):
     fake = FakeModel(
         responses=[
             _tool_call(
                 "execute",
-                {"command": f"echo x > {marker} && git push origin main"},
+                {"command": "echo ok > marker.txt && echo done"},
                 "c1",
             ),
             _final(),
         ]
     )
-    agent = build_agent(fake, tmp_path, use_approval=False)
-    final, progress = _run(agent, "deny")
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
+    final, _ = _run(agent, "shell")
 
     assert final == "done"
-    assert not marker.exists()
-    assert "策略拒绝" in progress
-    execute_results = _tool_messages(fake, "execute")
-    assert execute_results
-    assert execute_results[-1].status == "error"
-    assert execute_results[-1].artifact is None
-    assert "策略拒绝" in execute_results[-1].content
-    assert "Invalid parameter" not in execute_results[-1].content
-
-
-def test_subagent_execute_denial_is_a_tool_error(tmp_path: Path):
-    marker = tmp_path / "marker"
-    fake = FakeModel(
-        responses=[
-            _tool_call("task", {"description": "subtask", "subagent_type": "general-purpose"}, "c1"),
-            _tool_call(
-                "execute",
-                {"command": f"echo x > {marker} && git push origin main"},
-                "c2",
-            ),
-            _final("subdone"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, use_approval=False)
-    final, _ = _run(agent, "delegate")
-
-    assert final == "done"
-    assert not marker.exists()
-    execute_results = _tool_messages(fake, "execute")
-    assert execute_results
-    assert execute_results[-1].status == "error"
-    assert execute_results[-1].artifact is None
-    assert "策略拒绝" in execute_results[-1].content
-    assert "Invalid parameter" not in execute_results[-1].content
+    assert (tmp_path / "marker.txt").exists()
 
