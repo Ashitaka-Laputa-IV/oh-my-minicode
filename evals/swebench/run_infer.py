@@ -130,25 +130,37 @@ def ensure_bare_repo(repo: str, cache_dir: Path) -> Path:
     return bare
 
 
+def _remove_tree(path: Path) -> None:
+    def clear_readonly(func: Any, target: str, _exc: Any) -> None:
+        os.chmod(target, 0o700)
+        func(target)
+
+    for attempt in range(5):
+        if not path.exists():
+            return
+        try:
+            shutil.rmtree(path, onexc=clear_readonly)
+            return
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(0.5)
+
+
 def prepare_workdir(bare: Path, workdir: Path, base_commit: str) -> None:
     if workdir.exists():
-        try:
-            _run_git(["-C", str(bare), "worktree", "remove", "--force", str(workdir)])
-        except RuntimeError:
-            shutil.rmtree(workdir, ignore_errors=True)
-    workdir.parent.mkdir(parents=True, exist_ok=True)
-    _run_git(["-C", str(bare), "worktree", "prune"])
-    _run_git(["-C", str(bare), "worktree", "add", "--detach", str(workdir), base_commit])
+        _remove_tree(workdir)
+    workdir.mkdir(parents=True)
+    _run_git(["-C", str(workdir), "init", "-q"])
+    _run_git(["-C", str(workdir), "fetch", "-q", str(bare), base_commit])
+    _run_git(["-C", str(workdir), "checkout", "-q", "--detach", "FETCH_HEAD"])
 
 
 def cleanup_workdir(bare: Path, workdir: Path) -> None:
+    del bare
     try:
-        _run_git(["-C", str(bare), "worktree", "remove", "--force", str(workdir)])
-    except RuntimeError:
-        shutil.rmtree(workdir, ignore_errors=True)
-    try:
-        _run_git(["-C", str(bare), "worktree", "prune"])
-    except RuntimeError:
+        _remove_tree(workdir)
+    except OSError:
         pass
 
 
@@ -191,7 +203,14 @@ def archive_session(workdir: Path, sessions_dir: Path, instance_id: str) -> Path
     return target
 
 
-def parse_usage(sqlite_path: Path | None) -> dict[str, Any]:
+def parse_usage(
+    sqlite_path: Path | None,
+    prices: tuple[float, float, float] = (
+        PRICE_INPUT_PER_M,
+        PRICE_OUTPUT_PER_M,
+        PRICE_CACHE_READ_PER_M,
+    ),
+) -> dict[str, Any]:
     usage: dict[str, Any] = {
         "input_tokens": 0,
         "output_tokens": 0,
@@ -268,11 +287,12 @@ def parse_usage(sqlite_path: Path | None) -> dict[str, Any]:
 
     uncached = max(usage["input_tokens"] - usage["cache_read_tokens"], 0)
     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+    input_price, output_price, cache_price = prices
     usage["cost_usd"] = round(
         (
-            uncached * PRICE_INPUT_PER_M
-            + usage["cache_read_tokens"] * PRICE_CACHE_READ_PER_M
-            + usage["output_tokens"] * PRICE_OUTPUT_PER_M
+            uncached * input_price
+            + usage["cache_read_tokens"] * cache_price
+            + usage["output_tokens"] * output_price
         )
         / 1_000_000,
         8,
@@ -297,7 +317,8 @@ def run_omn(
         instance_id,
         "--task",
         task,
-        "--yes",
+        "--permission",
+        "trusted-auto",
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
@@ -350,6 +371,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--omn-cmd", default="omn", help="omn executable/command (default: omn)")
     parser.add_argument("--timeout", type=float, default=1800.0, help="per-instance timeout seconds")
     parser.add_argument("--model-name", default="omn", help="model_name_or_path in predictions")
+    parser.add_argument("--price-input", type=float, default=PRICE_INPUT_PER_M)
+    parser.add_argument("--price-output", type=float, default=PRICE_OUTPUT_PER_M)
+    parser.add_argument("--price-cache-read", type=float, default=PRICE_CACHE_READ_PER_M)
     parser.add_argument("--resume", action="store_true", help="skip instances in results.jsonl")
     return parser
 
@@ -361,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.timeout <= 0:
         print("error: --timeout must be positive", file=sys.stderr)
+        return 2
+    prices = (args.price_input, args.price_output, args.price_cache_read)
+    if any(price < 0 for price in prices):
+        print("error: prices must be non-negative", file=sys.stderr)
         return 2
 
     api_key_env = os.environ.get("OMN_API_KEY_ENV", "OPENCODE_GO_API_KEY")
@@ -401,11 +429,12 @@ def main(argv: list[str] | None = None) -> int:
         "omn_model_env": os.environ.get("OMN_MODEL", ""),
         "reasoning_effort_env": os.environ.get("OMN_REASONING_EFFORT", ""),
         "recursion_limit_env": os.environ.get("OMN_RECURSION_LIMIT", ""),
+        "permission_mode": "trusted-auto",
         "timeout_seconds": args.timeout,
         "pricing_usd_per_million_tokens": {
-            "input": PRICE_INPUT_PER_M,
-            "output": PRICE_OUTPUT_PER_M,
-            "cache_read": PRICE_CACHE_READ_PER_M,
+            "input": prices[0],
+            "output": prices[1],
+            "cache_read": prices[2],
         },
         "started_at": _now(),
         "finished_at": None,
@@ -456,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                 cleanup_workdir(bare, workdir)
 
         duration = round(time.perf_counter() - clock, 3)
-        usage = parse_usage(session_path)
+        usage = parse_usage(session_path, prices)
         if timed_out:
             status = "timeout"
         elif error or exit_code != 0:

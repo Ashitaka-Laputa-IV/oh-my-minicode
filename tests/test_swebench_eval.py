@@ -99,6 +99,31 @@ def test_collect_patch_includes_new_files_and_excludes_omn(tmp_path: Path, monke
     assert not workdir.exists()
 
 
+def test_prepare_workdir_does_not_expose_future_commits(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init")
+    _git(source, "config", "user.name", "test")
+    _git(source, "config", "user.email", "test@example.com")
+    (source / "app.py").write_text("value = 1\n", encoding="utf-8")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-m", "base")
+    base = _git(source, "rev-parse", "HEAD")
+    (source / "app.py").write_text("value = 2\n", encoding="utf-8")
+    _git(source, "commit", "-am", "future")
+    future = _git(source, "rev-parse", "HEAD")
+    bare = tmp_path / "repo.git"
+    _git(tmp_path, "clone", "--bare", str(source), str(bare))
+    workdir = tmp_path / "work"
+
+    run_infer.prepare_workdir(bare, workdir, base)
+
+    assert _git(workdir, "rev-parse", "HEAD") == base
+    commits = _git(workdir, "log", "--all", "--format=%H")
+    assert future not in commits
+    assert _git(workdir, "status", "--short") == ""
+
+
 def test_parse_usage_deduplicates_messages_and_computes_cost(tmp_path: Path):
     db = tmp_path / "session.sqlite"
     connection = sqlite3.connect(db)
@@ -148,6 +173,43 @@ def test_parse_usage_deduplicates_messages_and_computes_cost(tmp_path: Path):
     assert run_infer.parse_usage(None)["total_tokens"] == 0
 
 
+def test_parse_usage_custom_prices(tmp_path: Path):
+    db = tmp_path / "session.sqlite"
+    connection = sqlite3.connect(db)
+    connection.execute("create table writes (channel text, type text, value blob)")
+    serde = JsonPlusSerializer()
+    message = AIMessage(
+        content="",
+        id="ai-1",
+        usage_metadata={
+            "input_tokens": 1000,
+            "output_tokens": 100,
+            "total_tokens": 1100,
+            "input_token_details": {"cache_read": 200},
+        },
+    )
+    msg_type, value = serde.dumps_typed([message])
+    connection.execute("insert into writes values ('messages', ?, ?)", (msg_type, value))
+    connection.commit()
+    connection.close()
+
+    usage = run_infer.parse_usage(db, (0.15, 0.6, 0.003))
+
+    assert usage["cost_usd"] == pytest.approx((800 * 0.15 + 200 * 0.003 + 100 * 0.6) / 1e6)
+
+
+def test_main_rejects_negative_price(tmp_path: Path, monkeypatch, capsys):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
+    dataset = _write_local_dataset(tmp_path, "owner/repo", "abc")
+
+    code = run_infer.main(
+        ["--dataset", str(dataset), "--run-dir", str(tmp_path / "run"), "--price-input", "-1"]
+    )
+
+    assert code == 2
+    assert "prices must be non-negative" in capsys.readouterr().err
+
+
 def test_run_omn_timeout(tmp_path: Path):
     exit_code, timed_out, error = run_infer.run_omn(
         f'"{sys.executable}" -c "import time; time.sleep(5)"',
@@ -176,8 +238,9 @@ def test_main_end_to_end_with_fake_omn(tmp_path: Path, monkeypatch):
         "parser.add_argument('--path')\n"
         "parser.add_argument('--session')\n"
         "parser.add_argument('--task')\n"
-        "parser.add_argument('--yes', action='store_true')\n"
+        "parser.add_argument('--permission', required=True)\n"
         "args = parser.parse_args()\n"
+        "assert args.permission == 'trusted-auto'\n"
         "work = pathlib.Path(args.path)\n"
         "(work / 'app.py').write_text('value = 2\\n', encoding='utf-8')\n"
         "(work / 'added.py').write_text('added = True\\n', encoding='utf-8')\n"
