@@ -280,7 +280,9 @@ def test_main_end_to_end_with_fake_omn(tmp_path: Path, monkeypatch):
     assert result["changed_files"] == 2
     assert result["has_patch"] is True
     assert (run_dir / "sessions" / "owner__repo-1.sqlite").is_file()
-    assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["finished_at"]
+    metadata = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert metadata["finished_at"]
+    assert metadata["network"] == "disabled"
     assert not (run_dir / "work" / "owner__repo-1").exists()
 
     # Resume skips already completed instances.

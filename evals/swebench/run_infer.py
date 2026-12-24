@@ -321,12 +321,14 @@ def run_omn(
         "trusted-auto",
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["OMN_DISABLE_NETWORK"] = "1"
     with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
         try:
             result = subprocess.run(
                 command,
                 cwd=workdir,
-                env=os.environ.copy(),
+                env=env,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 timeout=timeout,
@@ -430,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         "reasoning_effort_env": os.environ.get("OMN_REASONING_EFFORT", ""),
         "recursion_limit_env": os.environ.get("OMN_RECURSION_LIMIT", ""),
         "permission_mode": "trusted-auto",
+        "network": "disabled",
         "timeout_seconds": args.timeout,
         "pricing_usd_per_million_tokens": {
             "input": prices[0],

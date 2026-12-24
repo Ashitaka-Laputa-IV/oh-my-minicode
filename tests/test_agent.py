@@ -370,6 +370,51 @@ def test_shell_env_keeps_proxy_and_index_config(monkeypatch: pytest.MonkeyPatch)
     assert "SSH_AUTH_SOCK" not in env
 
 
+def test_offline_mode_blocks_network_and_overrides_proxies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oh_my_minicode.agent as agent_module
+
+    monkeypatch.setenv("OMN_DISABLE_NETWORK", "1")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy:7890")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror/simple")
+
+    env = shell_env()
+    assert env["HTTP_PROXY"] == "http://127.0.0.1:9"
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:9"
+    assert env["PIP_NO_INDEX"] == "1"
+    assert env["UV_OFFLINE"] == "1"
+    assert env["GIT_ALLOW_PROTOCOL"] == "file"
+    assert "PIP_INDEX_URL" not in env
+
+    backend = build_backend(tmp_path).default
+    assert isinstance(backend, agent_module.OfflineShellBackend)
+    for command in (
+        "git fetch https://github.com/example/repo.git",
+        "python -m pip download seaborn==0.13.2",
+        "curl https://api.github.com/repos/example/repo",
+        "python -c \"import urllib.request; urllib.request.urlopen('https://example.com')\"",
+    ):
+        blocked = backend.execute(command, timeout=10)
+        assert blocked.exit_code == 1
+        assert "network access is disabled" in blocked.output
+
+    allowed = backend.execute(f'"{sys.executable}" -c "print(1 + 1)"', timeout=10)
+    assert allowed.exit_code == 0
+    assert "2" in allowed.output
+
+
+def test_offline_prompt_mentions_disabled_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    from oh_my_minicode.prompts import PromptContext, build_system_prompt
+
+    ctx = PromptContext(workspace=Path("/w"), permission=PermissionMode.TRUSTED_AUTO)
+    normal = build_system_prompt(ctx)
+    monkeypatch.setenv("OMN_DISABLE_NETWORK", "1")
+    offline = build_system_prompt(ctx)
+    assert "网络已禁用" not in normal
+    assert "网络已禁用" in offline
+
+
 def test_failed_execute_is_not_reported_as_success(tmp_path: Path):
     fake = FakeModel(
         responses=[
