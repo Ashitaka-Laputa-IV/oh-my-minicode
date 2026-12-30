@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWE-bench — omn-ds-v4.1-flash-low</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --fg:#1c2430; --muted:#667085; --line:#e5e7eb; --card:#f8fafc; --add:#dcfce7; --del:#fee2e2; --hunk:#dbeafe; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --fg:#e2e8f0; --muted:#94a3b8; --line:#334155; --card:#111827; --add:#123524; --del:#3b1722; --hunk:#172554; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px; font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+h1 { margin: 0 0 6px; font-size: 26px; }
+h2 { margin: 28px 0 10px; font-size: 18px; }
+.muted { color: var(--muted); font-size: 13px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 14px; }
+.card .label { color: var(--muted); font-size: 12px; }
+.card .value { font-size: 24px; font-weight: 650; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.badge { padding: 2px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; }
+.badge.pass { background: var(--add); }
+.badge.fail { background: var(--del); }
+.bar { width: 84px; height: 6px; border-radius: 99px; background: var(--line); margin-bottom: 4px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: #16a34a; }
+.bar.p2p span { background: #2563eb; }
+details summary { cursor: pointer; color: #2563eb; }
+pre { overflow: auto; max-height: 460px; padding: 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-size: 12px; line-height: 1.5; }
+pre.diff span { display: inline-block; min-width: 100%; }
+pre.diff .add { background: var(--add); }
+pre.diff .del { background: var(--del); }
+pre.diff .hunk { background: var(--hunk); }
+pre.raw { max-height: 180px; font-size: 11px; }
+a { color: #2563eb; }
+</style>
+</head>
+<body>
+<h1>SWE-bench — omn-ds-v4.1-flash-low</h1>
+<p class="muted">verified (test)
+· OMN_MODEL opencode_go/deepseek-v4.1-flash
+· OMN_REASONING_EFFORT low
+· 2026-12-20T14:46:01.509761+00:00 → 2026-12-20T14:49:35.364254+00:00
+</p>
+<div class="cards">
+  <div class="card"><div class="label">官方 resolved</div><div class="value">1/5</div><div class="muted">解决率 20.00%</div></div>
+  <div class="card"><div class="label">平均 FAIL_TO_PASS 过程分</div><div class="value">97.50%</div><div class="muted">防回归 PASS_TO_PASS 97.61%</div></div>
+  <div class="card"><div class="label">推理时间</div><div class="value">42.68 s</div><div class="muted">平均每题 · 墙钟 213.85 s</div></div>
+  <div class="card"><div class="label">费用</div><div class="value">$0.0155</div><div class="muted">平均每题 $0.0031 · 每个 resolved $0.0155</div></div>
+  <div class="card"><div class="label">tokens</div><div class="value">400,210</div><div class="muted">输入 389,446 · 输出 10,764 · 缓存 335,847</div></div>
+  <div class="card"><div class="label">轮数 / 工具调用</div><div class="value">54 / 75</div><div class="muted">有 patch 5/5 · 判分墙钟 330.00 s</div></div>
+</div>
+<h2>逐题明细</h2>
+<table>
+<thead><tr>
+<th>实例（点开看 diff）</th><th>resolved</th><th>FAIL_TO_PASS</th><th>PASS_TO_PASS</th><th>patch 应用</th>
+<th>难度</th><th>状态</th><th>耗时(s)</th><th>轮数</th><th>工具调用</th><th>输入 / 输出 tokens</th><th>费用</th><th>文件 +/-</th>
+</tr></thead>
+<tbody>
+<tr><td><details><summary>psf__requests-1142</summary><pre class='diff'><span class=''>diff --git a/requests/models.py b/requests/models.py</span>
+<span class=''>index 99260453..42351417 100644</span>
+<span class=''>--- a/requests/models.py</span>
+<span class=''>+++ b/requests/models.py</span>
+<span class='hunk'>@@ -386,13 +386,14 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):</span>
+<span class=''>         self.body = body</span>
+<span class=''> </span>
+<span class=''>     def prepare_content_length(self, body):</span>
+<span class='del'>-        self.headers[&#x27;Content-Length&#x27;] = &#x27;0&#x27;</span>
+<span class=''>         if hasattr(body, &#x27;seek&#x27;) and hasattr(body, &#x27;tell&#x27;):</span>
+<span class=''>             body.seek(0, 2)</span>
+<span class=''>             self.headers[&#x27;Content-Length&#x27;] = str(body.tell())</span>
+<span class=''>             body.seek(0, 0)</span>
+<span class=''>         elif body is not None:</span>
+<span class=''>             self.headers[&#x27;Content-Length&#x27;] = str(len(body))</span>
+<span class='add'>+        elif self.method not in (&#x27;GET&#x27;, &#x27;HEAD&#x27;):</span>
+<span class='add'>+            self.headers[&#x27;Content-Length&#x27;] = &#x27;0&#x27;</span>
+<span class=''> </span>
+<span class=''>     def prepare_auth(self, auth):</span>
+<span class=''>         &quot;&quot;&quot;Prepares the given HTTP auth data.&quot;&quot;&quot;</span></pre><p class='muted'>原始 diff：<a href='patches/psf__requests-1142.diff'>patches/psf__requests-1142.diff</a></p></details></td><td><span class='badge pass'>PASS</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:100.0%'></span></div>5/5</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>48.0</td><td>13</td><td>17</td><td>87,405 / 2,529</td><td>$0.0032</td><td>1 (+2/-1)</td></tr><tr><td><details><summary>psf__requests-1766</summary><pre class='diff'><span class=''>diff --git a/requests/auth.py b/requests/auth.py</span>
+<span class=''>index a3de123d..48416e5f 100644</span>
+<span class=''>--- a/requests/auth.py</span>
+<span class=''>+++ b/requests/auth.py</span>
+<span class='hunk'>@@ -144,7 +144,7 @@ class HTTPDigestAuth(AuthBase):</span>
+<span class=''>         if entdig:</span>
+<span class=''>             base += &#x27;, digest=&quot;%s&quot;&#x27; % entdig</span>
+<span class=''>         if qop:</span>
+<span class='del'>-            base += &#x27;, qop=auth, nc=%s, cnonce=&quot;%s&quot;&#x27; % (ncvalue, cnonce)</span>
+<span class='add'>+            base += &#x27;, qop=&quot;auth&quot;, nc=%s, cnonce=&quot;%s&quot;&#x27; % (ncvalue, cnonce)</span>
+<span class=''> </span>
+<span class=''>         return &#x27;Digest %s&#x27; % (base)</span>
+<span class=''> </span></pre><p class='muted'>原始 diff：<a href='patches/psf__requests-1766.diff'>patches/psf__requests-1766.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:100.0%'></span></div>6/6</td><td><div class='bar p2p'><span style='width:98.7%'></span></div>78/79</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>29.2</td><td>7</td><td>7</td><td>43,103 / 1,737</td><td>$0.0025</td><td>1 (+1/-1)</td></tr><tr><td><details><summary>psf__requests-1921</summary><pre class='diff'><span class=''>diff --git a/requests/sessions.py b/requests/sessions.py</span>
+<span class=''>index a023e4ec..3f1d97a7 100644</span>
+<span class=''>--- a/requests/sessions.py</span>
+<span class=''>+++ b/requests/sessions.py</span>
+<span class='hunk'>@@ -54,10 +54,11 @@ def merge_setting(request_setting, session_setting, dict_class=OrderedDict):</span>
+<span class=''>     merged_setting = dict_class(to_key_val_list(session_setting))</span>
+<span class=''>     merged_setting.update(to_key_val_list(request_setting))</span>
+<span class=''> </span>
+<span class='del'>-    # Remove keys that are set to None.</span>
+<span class='del'>-    for (k, v) in request_setting.items():</span>
+<span class='del'>-        if v is None:</span>
+<span class='del'>-            del merged_setting[k]</span>
+<span class='add'>+    # Remove keys that are set to None. Extract keys first to avoid altering</span>
+<span class='add'>+    # the dictionary during iteration.</span>
+<span class='add'>+    none_keys = [k for (k, v) in merged_setting.items() if v is None]</span>
+<span class='add'>+    for key in none_keys:</span>
+<span class='add'>+        del merged_setting[key]</span>
+<span class=''> </span>
+<span class=''>     return merged_setting</span>
+<span class=''> </span></pre><p class='muted'>原始 diff：<a href='patches/psf__requests-1921.diff'>patches/psf__requests-1921.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:100.0%'></span></div>6/6</td><td><div class='bar p2p'><span style='width:98.1%'></span></div>105/107</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>25.7</td><td>6</td><td>9</td><td>32,681 / 1,113</td><td>$0.0025</td><td>1 (+5/-4)</td></tr><tr><td><details><summary>psf__requests-2317</summary><pre class='diff'><span class=''>diff --git a/requests/models.py b/requests/models.py</span>
+<span class=''>index 3f6a4f92..06142646 100644</span>
+<span class=''>--- a/requests/models.py</span>
+<span class=''>+++ b/requests/models.py</span>
+<span class='hunk'>@@ -329,7 +329,7 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):</span>
+<span class=''>         &quot;&quot;&quot;Prepares the given HTTP method.&quot;&quot;&quot;</span>
+<span class=''>         self.method = method</span>
+<span class=''>         if self.method is not None:</span>
+<span class='del'>-            self.method = self.method.upper()</span>
+<span class='add'>+            self.method = to_native_string(self.method.upper())</span>
+<span class=''> </span>
+<span class=''>     def prepare_url(self, url, params):</span>
+<span class=''>         &quot;&quot;&quot;Prepares the given HTTP URL.&quot;&quot;&quot;</span>
+<span class=''>diff --git a/requests/sessions.py b/requests/sessions.py</span>
+<span class=''>index d701ff2e..dfce7cf9 100644</span>
+<span class=''>--- a/requests/sessions.py</span>
+<span class=''>+++ b/requests/sessions.py</span>
+<span class='hunk'>@@ -13,7 +13,7 @@ from collections import Mapping</span>
+<span class=''> from datetime import datetime</span>
+<span class=''> </span>
+<span class=''> from .auth import _basic_auth_str</span>
+<span class='del'>-from .compat import cookielib, OrderedDict, urljoin, urlparse, builtin_str</span>
+<span class='add'>+from .compat import cookielib, OrderedDict, urljoin, urlparse</span>
+<span class=''> from .cookies import (</span>
+<span class=''>     cookiejar_from_dict, extract_cookies_to_jar, RequestsCookieJar, merge_cookies)</span>
+<span class=''> from .models import Request, PreparedRequest, DEFAULT_REDIRECT_LIMIT</span>
+<span class='hunk'>@@ -425,7 +425,7 @@ class Session(SessionRedirectMixin):</span>
+<span class=''>             If Tuple, (&#x27;cert&#x27;, &#x27;key&#x27;) pair.</span>
+<span class=''>         &quot;&quot;&quot;</span>
+<span class=''> </span>
+<span class='del'>-        method = builtin_str(method)</span>
+<span class='add'>+        method = to_native_string(method)</span>
+<span class=''> </span>
+<span class=''>         # Create the Request.</span>
+<span class=''>         req = Request(</span></pre><p class='muted'>原始 diff：<a href='patches/psf__requests-2317.diff'>patches/psf__requests-2317.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:87.5%'></span></div>7/8</td><td><div class='bar p2p'><span style='width:94.7%'></span></div>126/133</td><td>是</td><td>&lt;15 min fix</td><td>completed</td><td>46.1</td><td>14</td><td>20</td><td>105,166 / 2,353</td><td>$0.0033</td><td>2 (+3/-3)</td></tr><tr><td><details><summary>psf__requests-2931</summary><pre class='diff'><span class=''>diff --git a/requests/models.py b/requests/models.py</span>
+<span class=''>index 9c624d3c..4bcbc548 100644</span>
+<span class=''>--- a/requests/models.py</span>
+<span class=''>+++ b/requests/models.py</span>
+<span class='hunk'>@@ -81,7 +81,7 @@ class RequestEncodingMixin(object):</span>
+<span class=''>         &quot;&quot;&quot;</span>
+<span class=''> </span>
+<span class=''>         if isinstance(data, (str, bytes)):</span>
+<span class='del'>-            return to_native_string(data)</span>
+<span class='add'>+            return data</span>
+<span class=''>         elif hasattr(data, &#x27;read&#x27;):</span>
+<span class=''>             return data</span>
+<span class=''>         elif hasattr(data, &#x27;__iter__&#x27;):</span>
+<span class='hunk'>@@ -385,6 +385,9 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):</span>
+<span class=''>             if isinstance(fragment, str):</span>
+<span class=''>                 fragment = fragment.encode(&#x27;utf-8&#x27;)</span>
+<span class=''> </span>
+<span class='add'>+        if isinstance(params, (str, bytes)):</span>
+<span class='add'>+            params = to_native_string(params)</span>
+<span class='add'>+</span>
+<span class=''>         enc_params = self._encode_params(params)</span>
+<span class=''>         if enc_params:</span>
+<span class=''>             if query:</span></pre><p class='muted'>原始 diff：<a href='patches/psf__requests-2931.diff'>patches/psf__requests-2931.diff</a></p></details></td><td><span class='badge fail'>FAIL</span></td><td><div class='bar'><span style='width:100.0%'></span></div>1/1</td><td><div class='bar p2p'><span style='width:96.4%'></span></div>81/84</td><td>是</td><td>15 min - 1 hour</td><td>completed</td><td>64.4</td><td>14</td><td>22</td><td>121,091 / 3,032</td><td>$0.0041</td><td>1 (+4/-1)</td></tr>
+</tbody>
+</table>
+<p class="muted">resolved 是 SWE-bench 官方判定；FAIL_TO_PASS 通过率仅作过程分参考；PASS_TO_PASS 用于检查回归。</p>
+</body>
+</html>

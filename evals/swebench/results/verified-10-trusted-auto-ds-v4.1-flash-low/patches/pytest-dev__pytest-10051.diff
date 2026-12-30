@@ -1,0 +1,55 @@
+diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py
+index a4f4214b1..addfe9381 100644
+--- a/src/_pytest/logging.py
++++ b/src/_pytest/logging.py
+@@ -440,7 +440,11 @@ class LogCaptureFixture:
+ 
+     def clear(self) -> None:
+         """Reset the list of log records and the captured log text."""
+-        self.handler.reset()
++        # Clear the records in place, so that references held by
++        # ``get_records()`` (which are the same list as ``self.records``
++        # for the current phase) stay in sync with the handler.
++        self.handler.records.clear()
++        self.handler.stream = StringIO()
+ 
+     def set_level(self, level: Union[int, str], logger: Optional[str] = None) -> None:
+         """Set the level of a logger for the duration of a test.
+diff --git a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py b/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py
+deleted file mode 100644
+index 46d1446f4..000000000
+--- a/testing/example_scripts/fixtures/fill_fixtures/test_extend_fixture_conftest_module/test_extend_fixture_conftest_module.py
++++ /dev/null
+@@ -1,10 +0,0 @@
+-import pytest
+-
+-
+-@pytest.fixture
+-def spam(spam):
+-    return spam * 2
+-
+-
+-def test_spam(spam):
+-    assert spam == "spamspam"
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index bcb20de58..1c08d6cf5 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -151,6 +151,17 @@ def test_clear(caplog):
+     assert not caplog.text
+ 
+ 
++def test_clear_keeps_get_records_in_sync(caplog):
++    caplog.set_level(logging.INFO)
++    logger.info("first")
++    assert caplog.get_records("call") == caplog.records
++    caplog.clear()
++    assert caplog.get_records("call") == caplog.records == []
++    logger.info("second")
++    assert caplog.get_records("call") == caplog.records
++    assert [r.message for r in caplog.get_records("call")] == ["second"]
++
++
+ @pytest.fixture
+ def logging_during_setup_and_teardown(caplog):
+     caplog.set_level("INFO")

@@ -1,0 +1,74 @@
+diff --git a/changelog/7571.bugfix.rst b/changelog/7571.bugfix.rst
+new file mode 100644
+index 000000000..8603c85cd
+--- /dev/null
++++ b/changelog/7571.bugfix.rst
+@@ -0,0 +1 @@
++Fix ``caplog.set_level()`` not restoring the log capture handler's level at the end of the test, which caused the level to leak into subsequent tests.
+diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py
+index 11031f2f2..0ee9457ea 100644
+--- a/src/_pytest/logging.py
++++ b/src/_pytest/logging.py
+@@ -345,6 +345,7 @@ class LogCaptureFixture:
+         """Creates a new funcarg."""
+         self._item = item
+         # dict of log name -> log level
++        self._initial_handler_level = None  # type: Optional[int]
+         self._initial_logger_levels = {}  # type: Dict[Optional[str], int]
+ 
+     def _finalize(self) -> None:
+@@ -353,6 +354,8 @@ class LogCaptureFixture:
+         This restores the log levels changed by :meth:`set_level`.
+         """
+         # restore log levels
++        if self._initial_handler_level is not None:
++            self.handler.setLevel(self._initial_handler_level)
+         for logger_name, level in self._initial_logger_levels.items():
+             logger = logging.getLogger(logger_name)
+             logger.setLevel(level)
+@@ -434,6 +437,7 @@ class LogCaptureFixture:
+         # save the original log-level to restore it during teardown
+         self._initial_logger_levels.setdefault(logger, logger_obj.level)
+         logger_obj.setLevel(level)
++        self._initial_handler_level = self.handler.level
+         self.handler.setLevel(level)
+ 
+     @contextmanager
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index da5303302..9664e3789 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -27,6 +27,33 @@ def test_change_level(caplog):
+     assert "CRITICAL" in caplog.text
+ 
+ 
++def test_change_level_undos_handler_level(testdir):
++    """Ensure that 'set_level' is undone after the end of the test (handler).
++
++    Issue #7569. Tests the handler level specifically.
++    """
++    testdir.makepyfile(
++        """
++        import logging
++
++        def test1(caplog):
++            assert caplog.handler.level == 0
++            caplog.set_level(41)
++            assert caplog.handler.level == 41
++
++        def test2(caplog):
++            assert caplog.handler.level == 0
++
++        def test3(caplog):
++            assert caplog.handler.level == 0
++            caplog.set_level(43)
++            assert caplog.handler.level == 43
++    """
++    )
++    result = testdir.runpytest()
++    result.assert_outcomes(passed=3)
++
++
+ def test_change_level_undo(testdir):
+     """Ensure that 'set_level' is undone after the end of the test"""
+     testdir.makepyfile(

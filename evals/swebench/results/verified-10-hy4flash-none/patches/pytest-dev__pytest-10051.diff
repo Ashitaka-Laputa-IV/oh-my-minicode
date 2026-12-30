@@ -1,0 +1,42 @@
+diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py
+index a4f4214b1..790d9c2a6 100644
+--- a/src/_pytest/logging.py
++++ b/src/_pytest/logging.py
+@@ -342,7 +342,10 @@ class LogCaptureHandler(logging_StreamHandler):
+         super().emit(record)
+ 
+     def reset(self) -> None:
+-        self.records = []
++        # Keep the same list object so that references to it (for example in
++        # the caplog records stash, returned by ``caplog.get_records()``)
++        # remain valid after clearing.
++        self.records.clear()
+         self.stream = StringIO()
+ 
+     def handleError(self, record: logging.LogRecord) -> None:
+diff --git a/testing/logging/test_fixture.py b/testing/logging/test_fixture.py
+index bcb20de58..d081016e0 100644
+--- a/testing/logging/test_fixture.py
++++ b/testing/logging/test_fixture.py
+@@ -151,6 +151,21 @@ def test_clear(caplog):
+     assert not caplog.text
+ 
+ 
++def test_clear_keeps_get_records_consistent(caplog):
++    caplog.set_level(logging.INFO)
++    assert caplog.get_records("call") == caplog.records
++
++    logger.info("a_call_log")
++    assert caplog.get_records("call") == caplog.records
++
++    caplog.clear()
++    assert caplog.get_records("call") == caplog.records == []
++
++    logger.info("another_call_log")
++    assert caplog.get_records("call") == caplog.records
++    assert [r.message for r in caplog.get_records("call")] == ["another_call_log"]
++
++
+ @pytest.fixture
+ def logging_during_setup_and_teardown(caplog):
+     caplog.set_level("INFO")

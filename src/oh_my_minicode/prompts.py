@@ -4,6 +4,7 @@ deepagents 自己会注入记忆、skills、路径映射和各工具说明，这
 OMN 自己的工作协议和权限模式约束，避免重复和漂移。
 """
 
+import os
 import platform
 import sys
 from dataclasses import dataclass
@@ -81,6 +82,13 @@ def _environment(ctx: PromptContext) -> str:
         "- execute 使用宿主路径，每次调用启动新的 shell，工作目录固定为工作区根目录；"
         "`cd`、环境变量和虚拟环境激活不会跨调用保留，需要时在同一条命令中用 `&&` 串联。\n"
         "- execute 直接在用户机器上以用户权限运行，不是沙箱：执行前确认命令的范围和后果。"
+        + (
+            "\n- 网络已禁用：不要访问网络、pip download、git fetch/clone/pull 或查找上游代码；"
+            "只使用本地文件和已安装依赖。"
+            if os.environ.get("OMN_DISABLE_NETWORK", "").strip().lower()
+            not in ("", "0", "false")
+            else ""
+        )
     )
 
 

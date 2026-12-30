@@ -24,8 +24,9 @@ $env:OPENCODE_GO_API_KEY = "..."
 | `OMN_API_KEY_ENV` | `OPENCODE_GO_API_KEY` | CLI 从这里指定的环境变量读取密钥 |
 | `OMN_REQUEST_TIMEOUT` | 未设置 | 设置时作为 `request_timeout` 传给 `ChatLiteLLM`，必须为正数 |
 | `OMN_RECURSION_LIMIT` | `100` | 运行配置的 `recursion_limit`，必须为正整数 |
+| `OMN_REASONING_EFFORT` | 未设置 | 通过 `extra_body.reasoning_effort` 透传给模型，例如 `none` 关闭思考；必须为非空字符串 |
 
-`OMN_REQUEST_TIMEOUT` 和 `OMN_RECURSION_LIMIT` 非法时会在运行前报错并返回退出码 2。`--help` 不受这些环境影响。
+`OMN_REQUEST_TIMEOUT`、`OMN_RECURSION_LIMIT` 和 `OMN_REASONING_EFFORT` 非法时会在运行前报错并返回退出码 2。`--help` 不受这些环境影响。
 
 ## 使用
 

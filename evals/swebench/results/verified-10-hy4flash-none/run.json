@@ -1,0 +1,31 @@
+{
+  "agent": "omn",
+  "dataset": ".cache/swebench/verified-10.jsonl",
+  "split": "test",
+  "instance_ids": [
+    "pallets__flask-5014",
+    "mwaskom__seaborn-3069",
+    "mwaskom__seaborn-3187",
+    "pylint-dev__pylint-4970",
+    "pylint-dev__pylint-6386",
+    "pylint-dev__pylint-6903",
+    "pytest-dev__pytest-10051",
+    "pytest-dev__pytest-7324",
+    "pytest-dev__pytest-7432",
+    "pytest-dev__pytest-7571"
+  ],
+  "model_name_or_path": "omn-hy4flash-none",
+  "omn_cmd": "omn",
+  "omn_model_env": "opencode_go/hy4-flash",
+  "reasoning_effort_env": "none",
+  "claude_model": null,
+  "claude_effort": null,
+  "timeout_seconds": 1800.0,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.07,
+    "output": 0.281,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-20T17:07:28.660072+00:00",
+  "finished_at": "2026-12-20T17:31:41.961692+00:00"
+}

@@ -1,0 +1,141 @@
+diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py
+index 4f0290a4..025542a8 100644
+--- a/seaborn/_core/plot.py
++++ b/seaborn/_core/plot.py
+@@ -879,6 +879,8 @@ class Plotter:
+             tuple[str, str | int], list[Artist], list[str],
+         ]] = []
+         self._scales: dict[str, Scale] = {}
++        # Map (ax, axis) to the scale object used for that axis
++        self._axis_scales: dict[tuple[Axes, str], Scale] = {}
+ 
+     def save(self, loc, **kwargs) -> Plotter:  # TODO type args
+         kwargs.setdefault("dpi", 96)
+@@ -1274,6 +1276,7 @@ class Plotter:
+                 seed_values = self._get_subplot_data(var_df, var, view, share_state)
+                 view_scale = scale._setup(seed_values, prop, axis=axis_obj)
+                 set_scale_obj(view["ax"], axis, view_scale._matplotlib_scale)
++                self._axis_scales[view["ax"], axis] = view_scale
+ 
+                 for layer, new_series in zip(layers, transformed_data):
+                     layer_df = layer["data"].frame
+@@ -1632,6 +1635,25 @@ class Plotter:
+             for axis in "xy":
+                 axis_key = sub[axis]
+ 
++                # Get the scale for this axis, if any
++                scale = self._axis_scales.get((ax, axis))
++
++                # Apply scale-specific axis behaviors (e.g., for Nominal)
++                if scale is not None:
++                    axis_obj = getattr(ax, f"{axis}axis")
++
++                    if scale._grid is not None:
++                        axis_obj.grid(scale._grid)
++
++                    if scale._margin is not None:
++                        ax.set(**{f"{axis}margin": scale._margin})
++
++                    if scale._sticky:
++                        self._set_categorical_limits(ax, axis)
++
++                    if scale._invert and axis == "y":
++                        ax.invert_yaxis()
++
+                 # Axis limits
+                 if axis_key in p._limits:
+                     convert_units = getattr(ax, f"{axis}axis").convert_units
+@@ -1647,3 +1669,16 @@ class Plotter:
+         engine_default = None if p._target is not None else "tight"
+         layout_engine = p._layout_spec.get("engine", engine_default)
+         set_layout_engine(self._figure, layout_engine)
++
++    @staticmethod
++    def _set_categorical_limits(ax: Axes, axis: str) -> None:
++        """Set axis limits at +/- 0.5 from first/last categorical tick."""
++        axis_obj = getattr(ax, f"{axis}axis")
++        ticks = axis_obj.get_majorticklocs()
++
++        if len(ticks) == 0:
++            return
++
++        lo, hi = ticks[0] - 0.5, ticks[-1] + 0.5
++        # auto=None preserves the autoscale state (like the old categorical code)
++        getattr(ax, f"set_{axis}lim")(lo, hi, auto=None)
+diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py
+index bbd71ec1..d3276c4e 100644
+--- a/seaborn/_core/scales.py
++++ b/seaborn/_core/scales.py
+@@ -61,6 +61,12 @@ class Scale:
+     _spacer: staticmethod
+     _legend: tuple[list[str], list[Any]] | None
+ 
++    # These attributes control axis appearance when scale is used for coordinates
++    _grid: bool | None = None  # None means defer to theme/matplotlib defaults
++    _invert: bool = False
++    _margin: float | None = None  # None means use matplotlib defaults
++    _sticky: bool = False
++
+     def __post_init__(self):
+ 
+         self._tick_params = None
+@@ -145,6 +151,10 @@ class Nominal(Scale):
+     order: list | None = None
+ 
+     _priority: ClassVar[int] = 3
++    _grid: bool | None = False
++    _invert: bool = True
++    _margin: float | None = 0
++    _sticky: bool = True
+ 
+     def _setup(
+         self, data: Series, prop: Property, axis: Axis | None = None,
+diff --git a/tests/_core/test_plot.py b/tests/_core/test_plot.py
+index 03a64917..194fefa9 100644
+--- a/tests/_core/test_plot.py
++++ b/tests/_core/test_plot.py
+@@ -365,6 +365,44 @@ class TestScaling:
+         ax = p._figure.axes[0]
+         assert ax.yaxis.convert_units("3") == 2
+ 
++    def test_nominal_x_axis_limits(self):
++
++        p = Plot(x=["a", "b", "c"]).add(MockMark()).plot()
++        ax = p._figure.axes[0]
++        xmin, xmax = ax.get_xlim()
++        assert xmin == -0.5
++        assert xmax == 2.5
++
++    def test_nominal_y_axis_limits_inverted(self):
++
++        p = Plot(y=["a", "b", "c"]).add(MockMark()).plot()
++        ax = p._figure.axes[0]
++        ymin, ymax = ax.get_ylim()
++        assert ymin == 2.5
++        assert ymax == -0.5
++
++    def test_nominal_explicit_limits(self):
++
++        p = (
++            Plot(x=["a", "b", "c"])
++            .scale(x=Nominal())
++            .limit(x=("b", "c"))
++            .add(MockMark())
++            .plot()
++        )
++        ax = p._figure.axes[0]
++        xmin, xmax = ax.get_xlim()
++        assert xmin == 0.5
++        assert xmax == 2.5
++
++    def test_nominal_grid_disabled(self):
++
++        # Default theme (darkgrid) has axes.grid=True, but nominal axes should
++        # still have grid disabled (like the old categorical plots)
++        p = Plot(x=["a", "b", "c"]).add(MockMark()).plot()
++        ax = p._figure.axes[0]
++        assert not ax.xaxis._gridOnMajor
++
+     @pytest.mark.xfail(reason="Temporal auto-conversion not implemented")
+     def test_categorical_as_datetime(self):
+ 

@@ -1,0 +1,90 @@
+diff --git a/ChangeLog b/ChangeLog
+index 97af302a..606bd464 100644
+--- a/ChangeLog
++++ b/ChangeLog
+@@ -65,6 +65,10 @@ Release date: TBA
+ 
+ * Extended ``consider-using-in`` check to work for attribute access.
+ 
++* Setting ``min-similarity-lines`` to 0 now disables the duplicate code check.
++
++  Closes #4901
++
+ 
+ What's New in Pylint 2.10.3?
+ ============================
+diff --git a/doc/whatsnew/2.11.rst b/doc/whatsnew/2.11.rst
+index 72dc75e7..9acf6207 100644
+--- a/doc/whatsnew/2.11.rst
++++ b/doc/whatsnew/2.11.rst
+@@ -71,3 +71,7 @@ Other Changes
+   Closes #4907
+ 
+ * Extended ``consider-using-in`` check to work for attribute access.
++
++* Setting ``min-similarity-lines`` to 0 now disables the duplicate code check.
++
++  Closes #4901
+diff --git a/pylint/checkers/similar.py b/pylint/checkers/similar.py
+index c65b1c89..fac9ed90 100644
+--- a/pylint/checkers/similar.py
++++ b/pylint/checkers/similar.py
+@@ -390,10 +390,14 @@ class Similar:
+ 
+     def run(self) -> None:
+         """start looking for similarities and display results on stdout"""
++        if self.min_lines <= 0:
++            return
+         self._display_sims(self._compute_sims())
+ 
+     def _compute_sims(self) -> List[Tuple[int, Set[LinesChunkLimits_T]]]:
+         """compute similarities in appended files"""
++        if self.min_lines <= 0:
++            return []
+         no_duplicates: Dict[int, List[Set[LinesChunkLimits_T]]] = defaultdict(list)
+ 
+         for commonality in self._iter_sims():
+@@ -739,7 +743,8 @@ class SimilarChecker(BaseChecker, Similar, MapReduceMixin):
+                 "default": DEFAULT_MIN_SIMILARITY_LINE,
+                 "type": "int",
+                 "metavar": "<int>",
+-                "help": "Minimum lines number of a similarity.",
++                "help": "Minimum lines number of a similarity. Set to 0 to disable "
++                "the duplicate code check.",
+             },
+         ),
+         (
+@@ -825,6 +830,8 @@ class SimilarChecker(BaseChecker, Similar, MapReduceMixin):
+ 
+         stream must implement the readlines method
+         """
++        if self.min_lines <= 0:
++            return
+         with node.stream() as stream:
+             self.append_stream(self.linter.current_name, stream, node.file_encoding)
+ 
+diff --git a/tests/checkers/unittest_similar.py b/tests/checkers/unittest_similar.py
+index 4ddf2029..f5bc3227 100644
+--- a/tests/checkers/unittest_similar.py
++++ b/tests/checkers/unittest_similar.py
+@@ -502,3 +502,20 @@ def test_get_map_data() -> None:
+         # There doesn't seem to be a faster way of doing this, yet.
+         lines = (linespec.text for linespec in lineset_obj.stripped_lines)
+         assert tuple(expected_lines) == tuple(lines)
++
++
++def test_set_duplicate_lines_to_zero() -> None:
++    output = StringIO()
++    with redirect_stdout(output), pytest.raises(SystemExit) as ex:
++        similar.Run(["--duplicates=0", SIMILAR1, SIMILAR2])
++    assert ex.value.code == 0
++    assert output.getvalue() == ""
++
++
++def test_checker_with_min_similarity_lines_zero() -> None:
++    reporter = Reporter()
++    linter = PyLinter(reporter=reporter)
++    linter.load_plugin_modules(["pylint.checkers.similar"])
++    linter.load_command_line_configuration(["--min-similarity-lines=0"])
++    linter.check([SIMILAR1, SIMILAR2])
++    assert "R0801" not in reporter.message_ids

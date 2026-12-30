@@ -1,0 +1,37 @@
+{
+  "dataset": ".cache/swebench/verified-10-retest.jsonl",
+  "split": "test",
+  "instance_ids": [
+    "pallets__flask-5014",
+    "mwaskom__seaborn-3069",
+    "mwaskom__seaborn-3187",
+    "pylint-dev__pylint-4970",
+    "pylint-dev__pylint-4661",
+    "pylint-dev__pylint-6386",
+    "pylint-dev__pylint-6903",
+    "pytest-dev__pytest-10051",
+    "pytest-dev__pytest-7324",
+    "pytest-dev__pytest-7571"
+  ],
+  "repos": [
+    "mwaskom/seaborn",
+    "pallets/flask",
+    "pylint-dev/pylint",
+    "pytest-dev/pytest"
+  ],
+  "model_name_or_path": "omn-ds-v4.1-flash-low-trusted-auto-offline",
+  "omn_cmd": ".venv/Scripts/omn.exe",
+  "omn_model_env": "opencode_go/deepseek-v4.1-flash",
+  "reasoning_effort_env": "low",
+  "recursion_limit_env": "",
+  "permission_mode": "trusted-auto",
+  "network": "disabled",
+  "timeout_seconds": 1800.0,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.15,
+    "output": 0.6,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-24T02:49:20.858349+00:00",
+  "finished_at": "2026-12-24T03:15:35.067024+00:00"
+}

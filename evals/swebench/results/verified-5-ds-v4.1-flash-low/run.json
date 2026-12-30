@@ -1,0 +1,30 @@
+{
+  "agent": "omn",
+  "dataset": "verified",
+  "split": "test",
+  "instance_ids": [
+    "psf__requests-1142",
+    "psf__requests-1766",
+    "psf__requests-1921",
+    "psf__requests-2317",
+    "psf__requests-2931"
+  ],
+  "repos": [
+    "psf/requests"
+  ],
+  "model_name_or_path": "omn-ds-v4.1-flash-low",
+  "omn_cmd": "omn",
+  "omn_model_env": "opencode_go/deepseek-v4.1-flash",
+  "reasoning_effort_env": "low",
+  "recursion_limit_env": "",
+  "claude_model": null,
+  "claude_effort": null,
+  "timeout_seconds": 1800.0,
+  "pricing_usd_per_million_tokens": {
+    "input": 0.15,
+    "output": 0.6,
+    "cache_read": 0.003
+  },
+  "started_at": "2026-12-20T14:46:01.509761+00:00",
+  "finished_at": "2026-12-20T14:49:35.364254+00:00"
+}
