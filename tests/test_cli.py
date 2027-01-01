@@ -1,10 +1,10 @@
 import io
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cli_fakes import install_stubs
 from rich.console import Console
 
 from oh_my_minicode import __version__, acp_server, cli
@@ -21,110 +21,8 @@ from oh_my_minicode.config import (
 from oh_my_minicode.permission import PermissionMode
 from oh_my_minicode.runner import (
     ApprovalAborted,
-    InterruptionRecoveryError,
-    InvalidApprovalRequestError,
     NoFinalAnswerError,
 )
-
-
-def _install_stubs(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    final: str = "final",
-    error: Exception | None = None,
-    progress: str = "tool: execute finished\n",
-    interactive: bool = False,
-) -> dict[str, object]:
-    recorded: dict[str, object] = {}
-    for name in (
-        ENV_MODEL,
-        ENV_API_KEY_ENV,
-        ENV_REQUEST_TIMEOUT,
-        ENV_RECURSION_LIMIT,
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
-    monkeypatch.setattr(cli, "_is_interactive", lambda: interactive)
-
-    def fake_instrument(name: str):
-        recorded.setdefault("instrument", []).append(name)
-        return "handle"
-
-    def fake_export(handle: object, path: Path, console: object = None):
-        recorded.setdefault("export", []).append((handle, path))
-
-    def fake_build_model(
-        api_key: str,
-        session: str,
-        settings: Settings | None = None,
-    ):
-        recorded["api_key"] = api_key
-        recorded["session"] = session
-        recorded["settings"] = settings
-        return "model"
-
-    class FakeSaver:
-        def delete_thread(self, thread_id: str) -> None:
-            recorded["deleted_thread"] = thread_id
-
-    saver = FakeSaver()
-    recorded["saver"] = saver
-
-    @contextmanager
-    def fake_checkpointer(path: Path, session: str):
-        recorded["path"] = path
-        recorded["checkpointer_session"] = session
-        yield saver
-
-    def fake_build_agent(
-        model: object,
-        path: Path,
-        checkpointer: object = None,
-        extra_tools: object = None,
-        permission: PermissionMode = PermissionMode.STANDARD,
-        interaction: str = "oneshot",
-    ):
-        recorded["agent_path"] = path
-        recorded["checkpointer"] = checkpointer
-        recorded["extra_tools"] = extra_tools
-        recorded["permission"] = permission
-        recorded["interaction"] = interaction
-        return "agent"
-
-    def fake_load_mcp_tools(path: Path):
-        recorded["mcp_path"] = path
-        return recorded.get("mcp_tools", [])
-
-    def fake_run(
-        agent: object,
-        task: str,
-        config: dict,
-        redactions=(),
-        decide=None,
-        show_actions=True,
-        console=None,
-        approval_console=None,
-    ) -> str:
-        recorded["task"] = task
-        recorded["config"] = config
-        recorded["redactions"] = redactions
-        recorded["decide"] = decide
-        recorded["show_actions"] = show_actions
-        recorded["console"] = console
-        recorded["approval_console"] = approval_console
-        if error is not None:
-            raise error
-        print(progress, end="")
-        return final
-
-    monkeypatch.setattr(cli.tracekit, "instrument", fake_instrument)
-    monkeypatch.setattr(cli, "_export_trace", fake_export)
-    monkeypatch.setattr(cli, "build_model", fake_build_model)
-    monkeypatch.setattr(cli, "build_checkpointer", fake_checkpointer)
-    monkeypatch.setattr(cli, "build_agent", fake_build_agent)
-    monkeypatch.setattr(cli, "load_mcp_tools", fake_load_mcp_tools)
-    monkeypatch.setattr(cli, "run", fake_run)
-    return recorded
 
 
 def test_main_writes_progress_and_final(
@@ -132,7 +30,7 @@ def test_main_writes_progress_and_final(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
 
     code = cli.main(["--path", str(tmp_path), "--session", "s", "--task", "hello"])
 
@@ -191,7 +89,7 @@ def test_forced_terminal_env_does_not_mark_redirected_stream_as_terminal(
 
 
 def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
 
     code = cli.main(
         ["--path", str(tmp_path), "--session", "custom", "--task", "hello", "--trace"]
@@ -227,7 +125,7 @@ def test_settings_override_model_timeout_and_recursion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
     monkeypatch.setenv(ENV_MODEL, "opencode_go/custom-model")
     monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "12.5")
     monkeypatch.setenv(ENV_RECURSION_LIMIT, "250")
@@ -248,7 +146,7 @@ def test_custom_api_key_env_reads_and_redacts_value(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
     monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
     monkeypatch.setenv("CUSTOM_OMN_KEY", "custom-secret")
@@ -265,7 +163,7 @@ def test_missing_custom_api_key_names_the_variable(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
     monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
     monkeypatch.delenv("CUSTOM_OMN_KEY", raising=False)
@@ -297,7 +195,7 @@ def test_invalid_settings_exit_two_before_run(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
     monkeypatch.setenv(variable, value)
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello", "--trace"])
@@ -400,7 +298,7 @@ def test_trace_export_finishes_after_final_answer(
     monkeypatch: pytest.MonkeyPatch,
 ):
     order: list[str] = []
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
     monkeypatch.setattr(
         cli,
         "_export_trace",
@@ -442,7 +340,7 @@ def test_export_trace_failure_only_warns(
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--path", str(tmp_path)])
@@ -451,7 +349,7 @@ def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
 
 def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
@@ -465,7 +363,7 @@ def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--path", ".", "--task", "hello"])
@@ -475,7 +373,7 @@ def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_missing_directory_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--path", str(tmp_path / "missing"), "--task", "hello"])
@@ -484,7 +382,7 @@ def test_missing_directory_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--help"])
@@ -510,7 +408,7 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
 
 
 def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
@@ -519,7 +417,7 @@ def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch, error=RuntimeError("boom"))
+    install_stubs(monkeypatch, error=RuntimeError("boom"))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -535,7 +433,7 @@ def test_long_error_stays_single_line(
     capsys,
 ):
     message = "x" * 200
-    _install_stubs(monkeypatch, error=RuntimeError(message))
+    install_stubs(monkeypatch, error=RuntimeError(message))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -545,7 +443,7 @@ def test_long_error_stays_single_line(
 
 
 def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
+    install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -556,7 +454,7 @@ def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
 
     code = cli.main(["--task", "hello"])
 
@@ -566,115 +464,12 @@ def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
     assert recorded["checkpointer_session"] == "default"
 
 
-class FakeInput:
-    def __init__(self, value: str | None = None, error: Exception | None = None):
-        self.value = value
-        self.error = error
-
-    def readline(self) -> str:
-        if self.error is not None:
-            raise self.error
-        assert self.value is not None
-        return self.value
-
-
-class FakeTtyStream:
-    def __init__(self, tty: bool):
-        self.tty = tty
-
-    def isatty(self) -> bool:
-        return self.tty
-
-
-def test_interactive_requires_stdin_and_stderr_tty(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr(cli.sys, "stdin", FakeTtyStream(True))
-    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(False))
-    assert cli._is_interactive() is False
-
-    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(True))
-    assert cli._is_interactive() is True
-
-
-def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput())
-    console = cli.make_console(io.StringIO())
-    decider = cli._make_decider(False, console)
-    assert decider is None
-
-
-@pytest.mark.parametrize("answer", ["y\n", "yes\n", "Y\n", " yes \n"])
-def test_tty_decider_accepts_yes(
-    answer: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys,
-):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
-    assert decider is not None
-
-    assert decider({"name": "execute", "args": {}}) is True
-    captured = capsys.readouterr()
-    assert "批准执行？[y/N]" in captured.err
-
-
-@pytest.mark.parametrize(
-    ("answer", "reason"),
-    [
-        (" 请先给出方案，不要修改文件 \n", "请先给出方案，不要修改文件"),
-        ("all\n", "all"),
-        ("是\n", "是"),
-    ],
-)
-def test_tty_decider_treats_other_text_as_rejection_reason(
-    answer: str,
-    reason: str,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
-    assert decider is not None
-
-    assert decider({"name": "execute", "args": {}}) == reason
-
-
-@pytest.mark.parametrize("answer", ["\n", " \n", "n\n", "N\n", "no\n", "NO\n"])
-def test_tty_decider_rejects_without_reason(
-    answer: str,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
-    assert decider is not None
-
-    assert decider({"name": "execute", "args": {}}) is False
-
-
-def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
-    assert decider is not None
-
-    with pytest.raises(ApprovalAborted):
-        decider({"name": "execute", "args": {}})
-
-
-def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
-    assert decider is not None
-
-    with pytest.raises(ApprovalAborted):
-        decider({"name": "execute", "args": {}})
-
-
 def test_approval_abort_exits_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    _install_stubs(monkeypatch, error=ApprovalAborted("approval aborted"))
+    install_stubs(monkeypatch, error=ApprovalAborted("approval aborted"))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -689,7 +484,7 @@ def test_non_tty_prints_startup_notice(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    _install_stubs(monkeypatch, interactive=False)
+    install_stubs(monkeypatch, interactive=False)
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -699,33 +494,12 @@ def test_non_tty_prints_startup_notice(
     assert "--yes" not in captured.err
 
 
-def test_interactive_main_wires_decider_and_actions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys,
-):
-    recorded = _install_stubs(monkeypatch, interactive=True)
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput("y\n"))
-
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
-
-    decide = recorded["decide"]
-    assert code == 0
-    assert callable(decide)
-    assert decide({"name": "execute", "args": {}}) is True
-    assert recorded["show_actions"] is True
-    assert recorded["interaction"] == "oneshot"
-    captured = capsys.readouterr()
-    assert "final" in captured.out
-    assert "批准执行？[y/N]" in captured.err
-
-
 def test_keyboard_interrupt_exits_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    _install_stubs(monkeypatch, error=KeyboardInterrupt())
+    install_stubs(monkeypatch, error=KeyboardInterrupt())
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -735,261 +509,11 @@ def test_keyboard_interrupt_exits_one(
     assert "interrupted" in captured.err
 
 
-def _feed_inputs(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
-    pending = iter(values)
-
-    def fake_input(self: Console, prompt: str = "", **kwargs: object) -> str:
-        try:
-            return next(pending)
-        except StopIteration as exc:
-            raise EOFError from exc
-
-    monkeypatch.setattr(Console, "input", fake_input)
-
-
-def _repl_consoles() -> tuple[Console, Console, io.StringIO, io.StringIO]:
-    out_buffer = io.StringIO()
-    err_buffer = io.StringIO()
-    return (
-        cli.make_console(out_buffer),
-        cli.make_console(err_buffer),
-        out_buffer,
-        err_buffer,
-    )
-
-
-def test_repl_runs_turns_and_handles_commands(monkeypatch: pytest.MonkeyPatch):
-    _feed_inputs(monkeypatch, "", "  hello  ", "/help", "/reset", "/exit")
-    tasks: list[str] = []
-    resets: list[str] = []
-    output, error, out_buffer, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        tasks.append(task)
-        return f"answer:{task}"
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert tasks == ["hello"]
-    assert resets == ["reset"]
-    text = out_buffer.getvalue()
-    assert "交互模式" in text
-    assert "命令：" in text
-    assert "已清空当前会话历史" in text
-    assert "answer:hello" in text
-    assert err_buffer.getvalue() == ""
-
-
-def test_repl_quit_returns_zero(monkeypatch: pytest.MonkeyPatch):
-    _feed_inputs(monkeypatch, "/quit")
-    output, error, _, _ = _repl_consoles()
-
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
-
-    assert code == 0
-
-
-def test_repl_eof_returns_zero(monkeypatch: pytest.MonkeyPatch):
-    _feed_inputs(monkeypatch)
-    output, error, _, _ = _repl_consoles()
-
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
-
-    assert code == 0
-
-
-def test_repl_ctrl_c_at_prompt_returns_zero(monkeypatch: pytest.MonkeyPatch):
-    def raise_interrupt(self: Console, prompt: str = "", **kwargs: object) -> str:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(Console, "input", raise_interrupt)
-    output, error, _, _ = _repl_consoles()
-
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
-
-    assert code == 0
-
-
-def test_repl_reset_failure_is_reported(monkeypatch: pytest.MonkeyPatch):
-    _feed_inputs(monkeypatch, "/reset", "/exit")
-    output, error, out_buffer, err_buffer = _repl_consoles()
-
-    def reset() -> None:
-        raise RuntimeError("locked")
-
-    code = cli._repl(lambda task: "answer", reset, output, error)
-
-    assert code == 0
-    assert "已清空当前会话历史" not in out_buffer.getvalue()
-    assert "重置会话失败" in err_buffer.getvalue()
-    assert "locked" in err_buffer.getvalue()
-
-
-def test_repl_interrupt_preserves_history_and_continues(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    resets: list[str] = []
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise KeyboardInterrupt
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert resets == []
-    assert "已中断" in err_buffer.getvalue()
-    assert "历史已保留" in err_buffer.getvalue()
-    assert "输入新指令可转向" in err_buffer.getvalue()
-
-
-def test_repl_unrecoverable_interrupt_resets_and_continues(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    resets: list[str] = []
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise InterruptionRecoveryError("cannot preserve")
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert resets == ["reset"]
-    assert "中断状态无法恢复" in err_buffer.getvalue()
-    assert "当前会话历史已重置" in err_buffer.getvalue()
-
-
-def test_repl_interrupt_reports_when_reset_fails(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise InterruptionRecoveryError("cannot preserve")
-
-    def reset() -> None:
-        raise RuntimeError("locked")
-
-    code = cli._repl(run_turn, reset, output, error)
-
-    assert code == 0
-    assert "cannot preserve" in err_buffer.getvalue()
-    assert "当前会话历史已重置" not in err_buffer.getvalue()
-    assert "重置会话失败" in err_buffer.getvalue()
-
-
-def test_repl_approval_abort_preserves_history(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    resets: list[str] = []
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise ApprovalAborted("approval aborted")
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert resets == []
-    assert "approval aborted" in err_buffer.getvalue()
-    assert "历史已保留" in err_buffer.getvalue()
-
-
-def test_repl_invalid_approval_resets_and_continues(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    resets: list[str] = []
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise InvalidApprovalRequestError("bad payload")
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert resets == ["reset"]
-    assert "bad payload" in err_buffer.getvalue()
-    assert "审批中止" in err_buffer.getvalue()
-
-
-def test_repl_generic_error_keeps_history(monkeypatch: pytest.MonkeyPatch):
-    _feed_inputs(monkeypatch, "hello", "/exit")
-    resets: list[str] = []
-    output, error, _, err_buffer = _repl_consoles()
-
-    def run_turn(task: str) -> str:
-        raise RuntimeError("boom")
-
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
-
-    assert code == 0
-    assert resets == []
-    assert "boom" in err_buffer.getvalue()
-    assert "本轮失败" in err_buffer.getvalue()
-
-
-def test_interactive_flag_requires_tty(monkeypatch: pytest.MonkeyPatch):
-    _install_stubs(monkeypatch, interactive=False)
-
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["-i"])
-
-    assert exc.value.code == 2
-
-
-def test_interactive_flag_rejects_task(monkeypatch: pytest.MonkeyPatch):
-    _install_stubs(monkeypatch, interactive=True)
-
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["-i", "--task", "hello"])
-
-    assert exc.value.code == 2
-
-
-def test_interactive_main_runs_repl(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys,
-):
-    recorded = _install_stubs(monkeypatch, interactive=True)
-    _feed_inputs(monkeypatch, "hello", "/reset", "/exit")
-
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i"])
-
-    assert code == 0
-    assert recorded["task"] == "hello"
-    assert recorded["deleted_thread"] == "s"
-    assert recorded["show_actions"] is True
-    assert recorded["interaction"] == "repl"
-    assert "final" in capsys.readouterr().out
-
-
-def test_interactive_trace_exports_at_exit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    recorded = _install_stubs(monkeypatch, interactive=True)
-    _feed_inputs(monkeypatch, "/exit")
-
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i", "--trace"])
-
-    assert code == 0
-    assert recorded["instrument"] == ["omn:s"]
-    assert recorded["export"] == [("handle", tmp_path.resolve())]
-
-
 def test_main_passes_mcp_tools_to_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
     recorded["mcp_tools"] = ["mcp-tool"]
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
@@ -1003,7 +527,7 @@ def test_main_read_only_skips_mcp_and_wires_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
 
     code = cli.main(
         [
@@ -1026,7 +550,7 @@ def test_main_trusted_auto_wires_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = _install_stubs(monkeypatch)
+    recorded = install_stubs(monkeypatch)
 
     code = cli.main(
         [
@@ -1048,7 +572,7 @@ def test_main_reports_mcp_setup_error(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     def broken(path: Path):
         raise RuntimeError("MCP 配置坏了")
@@ -1062,7 +586,7 @@ def test_main_reports_mcp_setup_error(
 
 
 def test_help_mentions_mcp_config(monkeypatch: pytest.MonkeyPatch, capsys):
-    _install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["--help"])
@@ -1251,6 +775,3 @@ def test_acp_error_maps_to_exit_one(
     assert code == 1
     assert captured.out == ""
     assert "boom" in captured.err
-
-
-
