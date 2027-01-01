@@ -8,14 +8,14 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 
 from oh_my_minicode.agent import build_agent
-from oh_my_minicode.permission import PermissionMode
-from oh_my_minicode.runner import (
+from oh_my_minicode.approval import (
     INTERRUPTION_MESSAGE,
     ApprovalAborted,
     InterruptionRecoveryError,
     NoFinalAnswerError,
-    run,
 )
+from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.runner import run
 from oh_my_minicode.session import build_checkpointer
 
 
