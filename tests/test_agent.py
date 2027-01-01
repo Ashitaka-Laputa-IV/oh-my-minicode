@@ -26,13 +26,18 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
-    ensure_omn_dir,
     run,
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
-from oh_my_minicode.constants import EXECUTE_MAX_OUTPUT_BYTES, EXECUTE_TIMEOUT_SECONDS
+from oh_my_minicode.constants import (
+    BUILTIN_TOOL_NAMES,
+    EXECUTE_MAX_OUTPUT_BYTES,
+    EXECUTE_TIMEOUT_SECONDS,
+    GATED_TOOLS,
+)
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.workspace import ensure_omn_dir
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -137,6 +142,8 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
     assert {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"} <= names
+    assert names <= BUILTIN_TOOL_NAMES
+    assert set(GATED_TOOLS) <= BUILTIN_TOOL_NAMES
 
 
 def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
@@ -825,6 +832,25 @@ def test_file_tools_have_no_builtin_path_denials(tmp_path: Path):
     assert final == "done"
     assert "SECRET=1" in progress
     assert "[core]" in progress
+
+
+def test_file_tools_cannot_access_omn_directory(tmp_path: Path):
+    omn = tmp_path / ".omn"
+    omn.mkdir()
+    (omn / "mcp.json").write_text("OMN-SENTINEL", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/.omn/mcp.json"}, "c1"),
+            _tool_call("write_file", {"file_path": "/.omn/new.txt", "content": "x"}, "c2"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
+    final, progress = _run(agent, "omn")
+
+    assert final == "done"
+    assert "OMN-SENTINEL" not in progress
+    assert not (omn / "new.txt").exists()
 
 
 def test_shell_commands_have_no_builtin_denials(tmp_path: Path):

@@ -1,8 +1,7 @@
 """ACP server 的会话边界与运行时接线。"""
 
 import os
-from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +10,14 @@ from acp.exceptions import RequestError
 from deepagents_acp.server import AgentServerACP, AgentSessionContext
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from oh_my_minicode.agent import build_agent, build_model, ensure_omn_dir
+from oh_my_minicode.agent import build_agent, build_model
 from oh_my_minicode.config import Settings
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.workspace import (
+    ensure_not_linked,
+    ensure_omn_dir,
+    workspace_lock,
+)
 
 
 def _validate_request(
@@ -145,58 +149,6 @@ def build_acp_server(
     return OmnAcpServer(graph_factory, workspace=workspace)
 
 
-def _ensure_not_linked(path: Path) -> None:
-    """拒绝指向其他位置的符号链接或 junction。"""
-    if path.is_symlink() or path.is_junction():
-        raise RuntimeError(f"refusing to use a linked ACP path: {path}")
-
-
-def _lock_fd(fd: int, workspace: Path, lock_path: Path) -> None:
-    """非阻塞获取文件独占锁；Windows 需锁 1 个字节，文件为空时先写入占位字节，冲突时报错。"""
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            os.fchmod(fd, 0o600)
-    except OSError as exc:
-        raise RuntimeError(
-            "another omn --acp server is already running for this workspace: "
-            f"{workspace} (lock file: {lock_path})"
-        ) from exc
-
-
-def _unlock_fd(fd: int) -> None:
-    if os.name == "nt":
-        import msvcrt
-
-        os.lseek(fd, 0, os.SEEK_SET)
-        with suppress(OSError):
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-
-
-@contextmanager
-def _workspace_lock(workspace: Path) -> Generator[None, None, None]:
-    """持有工作区级 ACP 互斥锁；正常退出或进程崩溃后由系统释放。"""
-    lock_path = ensure_omn_dir(workspace) / "acp.lock"
-    _ensure_not_linked(lock_path)
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
-    fd = os.open(lock_path, flags, 0o600)
-    try:
-        _lock_fd(fd, workspace, lock_path)
-        yield
-    finally:
-        _unlock_fd(fd)
-        os.close(fd)
-
-
 async def serve(
     workspace: Path,
     api_key: str,
@@ -217,9 +169,9 @@ async def serve(
         database.with_name(f"{database.name}-shm"),
         database.with_name(f"{database.name}-journal"),
     ):
-        _ensure_not_linked(path)
+        ensure_not_linked(path)
 
-    with _workspace_lock(workspace):
+    with workspace_lock(workspace):
         async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
             if os.name != "nt":
                 database.chmod(0o600)  # checkpoint 是明文，只允许属主读写

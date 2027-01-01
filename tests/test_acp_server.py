@@ -17,12 +17,12 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from oh_my_minicode import acp_server
 from oh_my_minicode.acp_server import (
     OmnAcpServer,
-    _workspace_lock,
     build_acp_server,
     serve,
 )
 from oh_my_minicode.config import Settings
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.workspace import workspace_lock
 
 
 def _message_text(message: Any) -> str:
@@ -554,13 +554,13 @@ def test_workspace_lock_rejects_concurrent_and_isolates_workspaces(tmp_path: Pat
     first.mkdir()
     second.mkdir()
 
-    with _workspace_lock(first):
-        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(first):
+    with workspace_lock(first):
+        with pytest.raises(RuntimeError, match="already running"), workspace_lock(first):
             pass
-        with _workspace_lock(second):
+        with workspace_lock(second):
             pass
 
-    with _workspace_lock(first):
+    with workspace_lock(first):
         pass
 
 
@@ -579,7 +579,7 @@ def test_serve_rejects_locked_workspace_without_touching_data(
 
     monkeypatch.setattr(acp_server, "run_agent", fake_run_agent)
 
-    with _workspace_lock(tmp_path), pytest.raises(RuntimeError, match="already running"):
+    with workspace_lock(tmp_path), pytest.raises(RuntimeError, match="already running"):
         asyncio.run(serve(tmp_path, "key"))
 
     assert calls == []
@@ -592,9 +592,9 @@ import os
 import sys
 from pathlib import Path
 
-from oh_my_minicode.acp_server import _workspace_lock
+from oh_my_minicode.workspace import workspace_lock
 
-with _workspace_lock(Path(sys.argv[1])):
+with workspace_lock(Path(sys.argv[1])):
     print("locked", flush=True)
     sys.stdin.readline()
     if sys.argv[2] == "crash":
@@ -634,7 +634,7 @@ def test_workspace_lock_blocks_other_process_until_normal_release(tmp_path: Path
     proc = _spawn_lock_child(tmp_path, "hold")
     try:
         _wait_for_child_lock(proc)
-        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(tmp_path):
+        with pytest.raises(RuntimeError, match="already running"), workspace_lock(tmp_path):
             pass
         assert proc.stdin is not None
         proc.stdin.write("\n")
@@ -643,7 +643,7 @@ def test_workspace_lock_blocks_other_process_until_normal_release(tmp_path: Path
     finally:
         _stop_child(proc)
 
-    with _workspace_lock(tmp_path):
+    with workspace_lock(tmp_path):
         pass
 
 
@@ -651,7 +651,7 @@ def test_workspace_lock_released_after_child_crash(tmp_path: Path):
     proc = _spawn_lock_child(tmp_path, "crash")
     try:
         _wait_for_child_lock(proc)
-        with pytest.raises(RuntimeError, match="already running"), _workspace_lock(tmp_path):
+        with pytest.raises(RuntimeError, match="already running"), workspace_lock(tmp_path):
             pass
         assert proc.stdin is not None
         proc.stdin.write("\n")
@@ -660,5 +660,5 @@ def test_workspace_lock_released_after_child_crash(tmp_path: Path):
     finally:
         _stop_child(proc)
 
-    with _workspace_lock(tmp_path):
+    with workspace_lock(tmp_path):
         pass

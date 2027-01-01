@@ -50,7 +50,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 
 每行输入一个任务，回车执行；同一个 `--session` 会保留上下文。输入 `/help` 查看命令，`/reset` 清空当前会话历史，`/exit` 或 `/quit` 退出。
 
-在一轮执行中按 Ctrl-C 会中断该轮并清空当前会话历史；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
+在一轮执行中按 Ctrl-C 会中断该轮并保留当前会话历史，后续输入新指令可转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
 
 ## ACP 编辑器
 
@@ -86,7 +86,7 @@ ACP 模式复用 `--permission` 所选模式。`standard` 的权限卡由 `deepa
 
 已知限制：
 
-- `deepagents-acp` 0.1.0 仍是早期版本；本 PR 验证了 `session/new`、prompt 和 `session/load`，没有真实编辑器冒烟，cancel 也未做专项测试。cancel 只在流式 chunk 之间检查，正在执行的工具或待审批的权限卡不会被立即中断。
+- `deepagents-acp` 0.1.1 仍是早期版本；当前只验证了 `session/new`、prompt 和 `session/load`，没有真实编辑器冒烟，cancel 也未做专项测试。cancel 只在流式 chunk 之间检查，正在执行的工具或待审批的权限卡不会被立即中断。
 - 依赖 elicitation 的 MCP 工具没有接入 ACP 回调；遇到时可能重复提示或卡住，移除该 server 或重启会话。
 - `.omn/mcp.json` 在 server 启动时加载；修改后需要重启 server。
 - 同一会话内修改 `skills/` 后需要新会话或重启 server 才生效。
@@ -117,7 +117,7 @@ ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 ke
 
 非终端环境（stdin 不是终端）默认拒绝所有受控调用，并给出启动提示和逐项拒绝记录。
 
-一次暂停里有多个动作时，逐个问完才恢复；少一个决定就不提交。提示时按 Ctrl-C 或 EOF，会放弃本次调用，不执行受控工具，退出 1。
+一次暂停里有多个动作时，逐个问完才恢复；少一个决定就不提交。提示时按 Ctrl-C 或 EOF，会放弃本次调用，不执行受控工具；一次性运行退出 1，交互模式回到提示符并保留历史。
 
 审批提示会复用现有的 API key 脱敏，但预览可能被截断，控制字符不额外转义，其他凭据也不保证被隐藏。不要把审批提示当成数据防泄漏工具。
 
@@ -199,7 +199,7 @@ description: 发布前检查版本号、变更日志和测试。用户提到发�
 
 审批是执行前的人工复查点，`standard` 在非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离，也不会阻止已批准的工具调用。
 
-这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`）；`trusted-auto` 相当于预先批准全部调用。`read-only` 也只是工具门禁，不保护敏感文件内容。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`；`.omn/` 除外，文件工具会拒绝读写）；`trusted-auto` 相当于预先批准全部调用。`read-only` 也只是工具门禁，不保护敏感文件内容。需要更强隔离时，用 VM 或 sandbox backend。
 
 ## 开发
 
