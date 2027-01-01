@@ -8,10 +8,8 @@ from typing import Any
 
 from deepagents import (
     FilesystemPermission,
-    HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
-    register_harness_profile,
 )
 from deepagents.backends import (
     CompositeBackend,
@@ -27,17 +25,14 @@ from oh_my_minicode.config import Settings
 from oh_my_minicode.constants import (
     EXECUTE_MAX_OUTPUT_BYTES,
     EXECUTE_TIMEOUT_SECONDS,
-    GATED_TOOLS,
 )
+from oh_my_minicode.deepagents_contract import register_execute_profile
 from oh_my_minicode.permission import (
-    PermissionDecision,
     PermissionMiddleware,
     PermissionMode,
-    decide_tool,
+    approval_gate,
 )
 from oh_my_minicode.prompts import (
-    EXECUTE_DESCRIPTION,
-    READ_ONLY_EXECUTE_DESCRIPTION,
     Interaction,
     PromptContext,
     build_system_prompt,
@@ -92,19 +87,6 @@ SHELL_ENV_ALLOWLIST = {
 }
 
 MEMORY_PROMPT = "<agent_memory>\n{agent_memory}\n</agent_memory>\n"
-
-
-def _approval_gate(
-    permission: PermissionMode = PermissionMode.STANDARD,
-    extra_tool_names: Sequence[str] = (),
-) -> dict[str, dict[str, list[str]]]:
-    """生成 deepagents 的 interrupt_on 配置：只有 ask 决策进入审批。"""
-    return {
-        name: {"allowed_decisions": ["approve", "reject"]}
-        for name in (*GATED_TOOLS, *extra_tool_names)
-        if decide_tool(permission, name, extra_tool_names)
-        is PermissionDecision.ASK
-    }
 
 
 def build_model(
@@ -208,15 +190,7 @@ def build_agent(
     if skills is not None:
         subagent["skills"] = skills
     # ChatLiteLLM 上报的 ls_provider 是 `litellm`，deepagents 按它匹配 profile。
-    execute_description = (
-        READ_ONLY_EXECUTE_DESCRIPTION
-        if permission is PermissionMode.READ_ONLY
-        else EXECUTE_DESCRIPTION
-    )
-    register_harness_profile(
-        "litellm",
-        HarnessProfile(tool_description_overrides={"execute": execute_description}),
-    )
+    register_execute_profile(permission)
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
@@ -232,7 +206,7 @@ def build_agent(
                 mode="deny",
             )
         ],
-        interrupt_on=_approval_gate(permission, extra_tool_names) or None,
+        interrupt_on=approval_gate(permission, extra_tool_names) or None,
         checkpointer=checkpointer,
         debug=False,
     )

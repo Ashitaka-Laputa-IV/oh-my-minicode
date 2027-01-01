@@ -48,6 +48,18 @@ def decide_tool(
     return PermissionDecision.ASK
 
 
+def approval_gate(
+    permission: PermissionMode = PermissionMode.STANDARD,
+    extra_tool_names: Collection[str] = (),
+) -> dict[str, dict[str, list[str]]]:
+    """生成 deepagents 的 interrupt_on 配置：只有 ask 决策进入审批。"""
+    return {
+        name: {"allowed_decisions": ["approve", "reject"]}
+        for name in (*GATED_TOOLS, *extra_tool_names)
+        if decide_tool(permission, name, extra_tool_names) is PermissionDecision.ASK
+    }
+
+
 class PermissionMiddleware(AgentMiddleware):
     """执行统一决策中的 deny；ask 交给 deepagents 内置 HITL，allow 直接放行。"""
 
