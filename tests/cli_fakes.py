@@ -33,13 +33,6 @@ def install_stubs(
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "dummy")
     monkeypatch.setattr(cli, "is_interactive", lambda: interactive)
 
-    def fake_start_trace(name: str):
-        recorded.setdefault("instrument", []).append(name)
-        return "handle"
-
-    def fake_export(handle: object, path: Path, console: object = None):
-        recorded.setdefault("export", []).append((handle, path))
-
     def fake_build_model(
         api_key: str,
         session: str,
@@ -104,8 +97,6 @@ def install_stubs(
         print(progress, end="")
         return final
 
-    monkeypatch.setattr(cli, "start_trace", fake_start_trace)
-    monkeypatch.setattr(cli, "export_trace", fake_export)
     monkeypatch.setattr(cli, "build_model", fake_build_model)
     monkeypatch.setattr(cli, "build_checkpointer", fake_checkpointer)
     monkeypatch.setattr(cli, "build_agent", fake_build_agent)

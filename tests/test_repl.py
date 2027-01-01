@@ -375,15 +375,3 @@ def test_interactive_main_runs_repl(
     assert "final" in capsys.readouterr().out
 
 
-def test_interactive_trace_exports_at_exit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    recorded = install_stubs(monkeypatch, interactive=True)
-    _feed_inputs(monkeypatch, "/exit")
-
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i", "--trace"])
-
-    assert code == 0
-    assert recorded["instrument"] == ["omn:s"]
-    assert recorded["export"] == [("handle", tmp_path.resolve())]

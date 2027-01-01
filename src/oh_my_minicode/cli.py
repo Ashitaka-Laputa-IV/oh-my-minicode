@@ -20,7 +20,6 @@ from oh_my_minicode.render import make_console, print_error, print_final
 from oh_my_minicode.repl import is_interactive, make_decider, run_repl
 from oh_my_minicode.runner import run
 from oh_my_minicode.session import build_checkpointer
-from oh_my_minicode.tracing import export_trace, start_trace
 
 
 def _package_version() -> str:
@@ -56,11 +55,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         default="default",
         help="会话名称（默认：default）。",
-    )
-    parser.add_argument(
-        "--trace",
-        action="store_true",
-        help="用 Tracekit 记录并签名本次运行（默认关闭）。",
     )
     parser.add_argument(
         "--permission",
@@ -136,9 +130,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        trace_handle = None
-        if args.trace:
-            trace_handle = start_trace(f"omn:{args.session}")
         model = build_model(api_key, args.session, settings)
         config = {
             "configurable": {"thread_id": args.session},
@@ -176,8 +167,6 @@ def main(argv: list[str] | None = None) -> int:
                     out_console,
                     err_console,
                 )
-        if trace_handle is not None:
-            export_trace(trace_handle, path, err_console)
         return code
     except KeyboardInterrupt:
         print_error(err_console, "interrupted")

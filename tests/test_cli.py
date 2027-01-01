@@ -1,12 +1,11 @@
 import io
-import sys
 from pathlib import Path
 
 import pytest
 from cli_fakes import install_stubs
 from rich.console import Console
 
-from oh_my_minicode import __version__, cli, tracing
+from oh_my_minicode import __version__, cli
 from oh_my_minicode.approval import ApprovalAborted, NoFinalAnswerError
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
@@ -27,7 +26,7 @@ def test_main_writes_progress_and_final(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
 
     code = cli.main(["--path", str(tmp_path), "--session", "s", "--task", "hello"])
 
@@ -35,8 +34,6 @@ def test_main_writes_progress_and_final(
     assert code == 0
     assert "tool: execute finished" in captured.out
     assert "final" in captured.out
-    assert "instrument" not in recorded
-    assert "export" not in recorded
 
 
 def test_print_final_renders_markdown_on_terminal():
@@ -89,7 +86,7 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     recorded = install_stubs(monkeypatch)
 
     code = cli.main(
-        ["--path", str(tmp_path), "--session", "custom", "--task", "hello", "--trace"]
+        ["--path", str(tmp_path), "--session", "custom", "--task", "hello"]
     )
 
     assert code == 0
@@ -108,8 +105,6 @@ def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.M
     assert recorded["console"] is not None
     assert recorded["checkpointer"] is recorded["saver"]
     assert recorded["checkpointer_session"] == "custom"
-    assert recorded["instrument"] == ["omn:custom"]
-    assert recorded["export"] == [("handle", tmp_path.resolve())]
     assert recorded["settings"] == Settings(
         model=DEFAULT_MODEL,
         api_key_env=DEFAULT_API_KEY_ENV,
@@ -195,14 +190,13 @@ def test_invalid_settings_exit_two_before_run(
     recorded = install_stubs(monkeypatch)
     monkeypatch.setenv(variable, value)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello", "--trace"])
+    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 2
     assert message in captured.err
     assert "api_key" not in recorded
     assert "agent_path" not in recorded
-    assert "instrument" not in recorded
 
 
 def test_help_ignores_invalid_settings(
@@ -257,83 +251,10 @@ def test_help_uses_configured_api_key_env(
     assert ENV_API_KEY_ENV in text
 
 
-def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    calls: list[tuple] = []
-
-    class Handle:
-        def close(self, reason: str) -> None:
-            calls.append(("close", reason))
-
-    class Result:
-        returncode = 0
-        stdout = "VERIFIED\n"
-        stderr = ""
-
-    def fake_run(command: list[str], **kwargs: object) -> Result:
-        calls.append(("run", command, kwargs))
-        return Result()
-
-    monkeypatch.setattr(tracing, "_flush_trace", lambda: calls.append(("flush",)))
-    monkeypatch.setattr(tracing.subprocess, "run", fake_run)
-
-    tracing.export_trace(Handle(), tmp_path)
-
-    assert calls[0] == ("flush",)
-    assert calls[1] == ("close", "omn finished")
-    _, command, kwargs = calls[2]
-    assert command[:4] == [sys.executable, "-m", "tracekit", "last"]
-    assert command[-2:] == ["-o", str(tmp_path / ".omn" / "last.tkb")]
-    assert kwargs["capture_output"] is True
-    err = capsys.readouterr().err
-    assert "已导出并校验" in err
-    assert str(tmp_path / ".omn" / "last.tkb") in err
-    assert "VERIFIED" not in err
 
 
-def test_trace_export_finishes_after_final_answer(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    order: list[str] = []
-    install_stubs(monkeypatch)
-    monkeypatch.setattr(
-        cli,
-        "export_trace",
-        lambda handle, path, console=None: order.append("export"),
-    )
-    monkeypatch.setattr(
-        cli, "print_final", lambda text, console: order.append("final")
-    )
-
-    code = cli.main(
-        ["--path", str(tmp_path), "--task", "hello", "--trace"]
-    )
-
-    assert code == 0
-    assert order == ["final", "export"]
 
 
-def test_export_trace_failure_only_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
-):
-    class Handle:
-        def close(self, reason: str) -> None:
-            pass
-
-    class Result:
-        returncode = 1
-        stdout = ""
-        stderr = "boom\n"
-
-    monkeypatch.setattr(tracing, "_flush_trace", lambda: None)
-    monkeypatch.setattr(tracing.subprocess, "run", lambda *args, **kwargs: Result())
-
-    tracing.export_trace(Handle(), tmp_path)
-
-    err = capsys.readouterr().err
-    assert "导出失败" in err
-    assert "tracekit last -o" in err
-    assert "boom" not in err
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -346,7 +267,7 @@ def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
 
 def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    recorded = install_stubs(monkeypatch)
+    install_stubs(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
@@ -355,8 +276,6 @@ def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert code == 2
     assert captured.out == ""
     assert "OPENCODE_GO_API_KEY" in captured.err
-    assert "instrument" not in recorded
-    assert "export" not in recorded
 
 
 def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -391,7 +310,6 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "-i",
         "--path",
         "--session",
-        "--trace",
         "--permission",
         "OPENCODE_GO_API_KEY",
         ".omn/",
