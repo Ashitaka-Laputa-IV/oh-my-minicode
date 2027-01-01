@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import (
+    FilesystemPermission,
     HarnessProfile,
     MemoryMiddleware,
     create_deep_agent,
@@ -260,6 +261,13 @@ def build_agent(
         middleware=[memory, compact, policy],
         skills=skills,
         subagents=[subagent],
+        permissions=[
+            FilesystemPermission(
+                operations=["read", "write"],
+                paths=[paths.OMN_VIRTUAL_PATH, f"{paths.OMN_VIRTUAL_PATH}/**"],
+                mode="deny",
+            )
+        ],
         interrupt_on=_approval_gate(permission, extra_tool_names) or None,
         checkpointer=checkpointer,
         debug=False,

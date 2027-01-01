@@ -827,6 +827,25 @@ def test_file_tools_have_no_builtin_path_denials(tmp_path: Path):
     assert "[core]" in progress
 
 
+def test_file_tools_cannot_access_omn_directory(tmp_path: Path):
+    omn = tmp_path / ".omn"
+    omn.mkdir()
+    (omn / "mcp.json").write_text("OMN-SENTINEL", encoding="utf-8")
+    fake = FakeModel(
+        responses=[
+            _tool_call("read_file", {"file_path": "/.omn/mcp.json"}, "c1"),
+            _tool_call("write_file", {"file_path": "/.omn/new.txt", "content": "x"}, "c2"),
+            _final(),
+        ]
+    )
+    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
+    final, progress = _run(agent, "omn")
+
+    assert final == "done"
+    assert "OMN-SENTINEL" not in progress
+    assert not (omn / "new.txt").exists()
+
+
 def test_shell_commands_have_no_builtin_denials(tmp_path: Path):
     fake = FakeModel(
         responses=[
