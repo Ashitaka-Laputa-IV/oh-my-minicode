@@ -7,10 +7,12 @@ from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from oh_my_minicode.agent import build_agent
+from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.permission import (
     PERMISSION_DENIED_REASON,
     PermissionDecision,
     PermissionMode,
+    approval_gate,
     decide_tool,
 )
 
@@ -48,6 +50,19 @@ def test_permission_decision_table(
     expected: PermissionDecision,
 ):
     assert decide_tool(mode, tool, extras) is expected
+
+
+def test_approval_gate_only_includes_ask_tools():
+    standard = approval_gate(PermissionMode.STANDARD, ("srv_tool",))
+    assert standard == {
+        name: {"allowed_decisions": ["approve", "reject"]}
+        for name in (*GATED_TOOLS, "srv_tool")
+    }
+    assert approval_gate(PermissionMode.STANDARD) == {
+        name: {"allowed_decisions": ["approve", "reject"]} for name in GATED_TOOLS
+    }
+    assert approval_gate(PermissionMode.READ_ONLY, ("srv_tool",)) == {}
+    assert approval_gate(PermissionMode.TRUSTED_AUTO, ("srv_tool",)) == {}
 
 
 @pytest.mark.parametrize(

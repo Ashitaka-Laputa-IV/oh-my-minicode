@@ -8,6 +8,13 @@ from langgraph.types import Command
 from rich.console import Console
 from rich.markup import escape
 
+from oh_my_minicode.deepagents_contract import (
+    APPROVAL_ACTIONS_KEY,
+    APPROVAL_REVIEWS_KEY,
+    MCP_ELICITATION_TYPE,
+    STREAM_INTERRUPTS_KEY,
+    build_task_request,
+)
 from oh_my_minicode.render import (
     format_action,
     make_console,
@@ -53,7 +60,7 @@ def _stream_once(
     for update in agent.stream(request, config=config, stream_mode="updates"):
         if not isinstance(update, dict):
             continue
-        interrupts = update.get("__interrupt__")
+        interrupts = update.get(STREAM_INTERRUPTS_KEY)
         if interrupts:
             pending.extend(interrupts)
             continue
@@ -71,8 +78,8 @@ def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
     """校验一个审批请求，返回动作和审阅配置。"""
     if not isinstance(value, dict):
         raise InvalidApprovalRequestError("unexpected interrupt payload")
-    actions = value.get("action_requests")
-    configs = value.get("review_configs", [])
+    actions = value.get(APPROVAL_ACTIONS_KEY)
+    configs = value.get(APPROVAL_REVIEWS_KEY, [])
     if not isinstance(actions, list) or not actions:
         raise InvalidApprovalRequestError("approval request has no actions")
     if not isinstance(configs, list) or len(configs) != len(actions):
@@ -155,7 +162,7 @@ def _build_resume(
     resume: dict[str, dict[str, Any]] = {}
     for interrupt in pending:
         value = getattr(interrupt, "value", None)
-        if isinstance(value, dict) and value.get("type") == "mcp_elicitation":
+        if isinstance(value, dict) and value.get("type") == MCP_ELICITATION_TYPE:
             payload = {
                 "responses": {
                     request["key"]: {"action": "decline"} for request in value.get("requests", [])
@@ -224,10 +231,7 @@ def run(
         approval_console = console
     final: str | None = None
     # 每次运行重新扫描 skills，避免同 session 复用旧缓存。
-    request: Any = {
-        "messages": [{"role": "user", "content": task}],
-        "skills_metadata": None,
-    }
+    request: Any = build_task_request(task)
 
     try:
         while True:

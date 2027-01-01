@@ -7,6 +7,8 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
+from oh_my_minicode.deepagents_contract import STREAM_MODEL_NODE, STREAM_TOOLS_NODE
+
 ARG_LIMIT = 160
 RESULT_LIMIT = 200
 APPROVAL_PREVIEW_LIMIT = 2000
@@ -115,7 +117,7 @@ def print_progress(
     console: Console,
 ) -> str | None:
     """打印一条模型或工具更新；有最终回答时返回文本。"""
-    if node == "model":
+    if node == STREAM_MODEL_NODE:
         tool_calls = getattr(message, "tool_calls", None) or []
         if tool_calls:
             for tool_call in tool_calls:
@@ -133,7 +135,7 @@ def print_progress(
             return None
         text = _message_text(message).strip()
         return text or None
-    if node == "tools":
+    if node == STREAM_TOOLS_NODE:
         name = escape(
             sanitize_display(_redact(str(getattr(message, "name", None) or "tool"), redactions))
         )
