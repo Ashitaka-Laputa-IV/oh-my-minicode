@@ -7,7 +7,7 @@ import pytest
 from cli_fakes import install_stubs
 from rich.console import Console
 
-from oh_my_minicode import __version__, acp_server, cli
+from oh_my_minicode import __version__, acp_server, cli, tracing
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_MODEL,
@@ -19,6 +19,7 @@ from oh_my_minicode.config import (
     Settings,
 )
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.render import print_final
 from oh_my_minicode.runner import (
     ApprovalAborted,
     NoFinalAnswerError,
@@ -46,7 +47,7 @@ def test_print_final_renders_markdown_on_terminal():
     buffer = io.StringIO()
     console = Console(file=buffer, force_terminal=True, width=80)
 
-    cli._print_final("# Head", console)
+    print_final("# Head", console)
 
     assert "Head" in buffer.getvalue()
     assert "# Head" not in buffer.getvalue()
@@ -57,7 +58,7 @@ def test_print_final_writes_raw_text_when_redirected():
     console = cli.make_console(buffer)
     text = ("x" * 200) + "\t:rocket:"
 
-    cli._print_final(text, console)
+    print_final(text, console)
 
     assert buffer.getvalue() == text + "\n"
 
@@ -66,7 +67,7 @@ def test_print_final_escapes_terminal_control_characters():
     buffer = io.StringIO()
     console = Console(file=buffer, force_terminal=True, width=80)
 
-    cli._print_final("hello\x1b[2Jworld\rnext", console)
+    print_final("hello\x1b[2Jworld\rnext", console)
 
     output = buffer.getvalue()
     assert "\x1b" not in output
@@ -276,10 +277,10 @@ def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         calls.append(("run", command, kwargs))
         return Result()
 
-    monkeypatch.setattr(cli, "_flush_trace", lambda: calls.append(("flush",)))
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(tracing, "_flush_trace", lambda: calls.append(("flush",)))
+    monkeypatch.setattr(tracing.subprocess, "run", fake_run)
 
-    cli._export_trace(Handle(), tmp_path)
+    tracing.export_trace(Handle(), tmp_path)
 
     assert calls[0] == ("flush",)
     assert calls[1] == ("close", "omn finished")
@@ -301,11 +302,11 @@ def test_trace_export_finishes_after_final_answer(
     install_stubs(monkeypatch)
     monkeypatch.setattr(
         cli,
-        "_export_trace",
+        "export_trace",
         lambda handle, path, console=None: order.append("export"),
     )
     monkeypatch.setattr(
-        cli, "_print_final", lambda text, console: order.append("final")
+        cli, "print_final", lambda text, console: order.append("final")
     )
 
     code = cli.main(
@@ -328,10 +329,10 @@ def test_export_trace_failure_only_warns(
         stdout = ""
         stderr = "boom\n"
 
-    monkeypatch.setattr(cli, "_flush_trace", lambda: None)
-    monkeypatch.setattr(cli.subprocess, "run", lambda *args, **kwargs: Result())
+    monkeypatch.setattr(tracing, "_flush_trace", lambda: None)
+    monkeypatch.setattr(tracing.subprocess, "run", lambda *args, **kwargs: Result())
 
-    cli._export_trace(Handle(), tmp_path)
+    tracing.export_trace(Handle(), tmp_path)
 
     err = capsys.readouterr().err
     assert "导出失败" in err

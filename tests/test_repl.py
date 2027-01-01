@@ -6,7 +6,8 @@ import pytest
 from cli_fakes import install_stubs
 from rich.console import Console
 
-from oh_my_minicode import cli
+from oh_my_minicode import cli, repl
+from oh_my_minicode.render import make_console
 from oh_my_minicode.runner import (
     ApprovalAborted,
     InterruptionRecoveryError,
@@ -37,18 +38,18 @@ class FakeTtyStream:
 def test_interactive_requires_stdin_and_stderr_tty(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(cli.sys, "stdin", FakeTtyStream(True))
-    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(False))
-    assert cli._is_interactive() is False
+    monkeypatch.setattr(repl.sys, "stdin", FakeTtyStream(True))
+    monkeypatch.setattr(repl.sys, "stderr", FakeTtyStream(False))
+    assert repl.is_interactive() is False
 
-    monkeypatch.setattr(cli.sys, "stderr", FakeTtyStream(True))
-    assert cli._is_interactive() is True
+    monkeypatch.setattr(repl.sys, "stderr", FakeTtyStream(True))
+    assert repl.is_interactive() is True
 
 
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput())
-    console = cli.make_console(io.StringIO())
-    decider = cli._make_decider(False, console)
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput())
+    console = make_console(io.StringIO())
+    decider = repl.make_decider(False, console)
     assert decider is None
 
 
@@ -58,8 +59,8 @@ def test_tty_decider_accepts_yes(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput(answer))
+    decider = repl.make_decider(True, make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
@@ -80,8 +81,8 @@ def test_tty_decider_treats_other_text_as_rejection_reason(
     reason: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput(answer))
+    decider = repl.make_decider(True, make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) == reason
@@ -92,16 +93,16 @@ def test_tty_decider_rejects_without_reason(
     answer: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput(answer))
+    decider = repl.make_decider(True, make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
 
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput(""))
+    decider = repl.make_decider(True, make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -109,8 +110,8 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(True, cli.make_console(sys.stderr))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
+    decider = repl.make_decider(True, make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -123,7 +124,7 @@ def test_interactive_main_wires_decider_and_actions(
     capsys,
 ):
     recorded = install_stubs(monkeypatch, interactive=True)
-    monkeypatch.setattr(cli.sys, "stdin", FakeInput("y\n"))
+    monkeypatch.setattr(repl.sys, "stdin", FakeInput("y\n"))
 
     code = cli.main(["--path", str(tmp_path), "--task", "hello"])
 
@@ -154,8 +155,8 @@ def _repl_consoles() -> tuple[Console, Console, io.StringIO, io.StringIO]:
     out_buffer = io.StringIO()
     err_buffer = io.StringIO()
     return (
-        cli.make_console(out_buffer),
-        cli.make_console(err_buffer),
+        make_console(out_buffer),
+        make_console(err_buffer),
         out_buffer,
         err_buffer,
     )
@@ -171,7 +172,7 @@ def test_repl_runs_turns_and_handles_commands(monkeypatch: pytest.MonkeyPatch):
         tasks.append(task)
         return f"answer:{task}"
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert tasks == ["hello"]
@@ -188,7 +189,7 @@ def test_repl_quit_returns_zero(monkeypatch: pytest.MonkeyPatch):
     _feed_inputs(monkeypatch, "/quit")
     output, error, _, _ = _repl_consoles()
 
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+    code = repl.run_repl(lambda task: "answer", lambda: None, output, error)
 
     assert code == 0
 
@@ -197,7 +198,7 @@ def test_repl_eof_returns_zero(monkeypatch: pytest.MonkeyPatch):
     _feed_inputs(monkeypatch)
     output, error, _, _ = _repl_consoles()
 
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+    code = repl.run_repl(lambda task: "answer", lambda: None, output, error)
 
     assert code == 0
 
@@ -209,7 +210,7 @@ def test_repl_ctrl_c_at_prompt_returns_zero(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(Console, "input", raise_interrupt)
     output, error, _, _ = _repl_consoles()
 
-    code = cli._repl(lambda task: "answer", lambda: None, output, error)
+    code = repl.run_repl(lambda task: "answer", lambda: None, output, error)
 
     assert code == 0
 
@@ -221,7 +222,7 @@ def test_repl_reset_failure_is_reported(monkeypatch: pytest.MonkeyPatch):
     def reset() -> None:
         raise RuntimeError("locked")
 
-    code = cli._repl(lambda task: "answer", reset, output, error)
+    code = repl.run_repl(lambda task: "answer", reset, output, error)
 
     assert code == 0
     assert "已清空当前会话历史" not in out_buffer.getvalue()
@@ -239,7 +240,7 @@ def test_repl_interrupt_preserves_history_and_continues(
     def run_turn(task: str) -> str:
         raise KeyboardInterrupt
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == []
@@ -258,7 +259,7 @@ def test_repl_unrecoverable_interrupt_resets_and_continues(
     def run_turn(task: str) -> str:
         raise InterruptionRecoveryError("cannot preserve")
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == ["reset"]
@@ -278,7 +279,7 @@ def test_repl_interrupt_reports_when_reset_fails(
     def reset() -> None:
         raise RuntimeError("locked")
 
-    code = cli._repl(run_turn, reset, output, error)
+    code = repl.run_repl(run_turn, reset, output, error)
 
     assert code == 0
     assert "cannot preserve" in err_buffer.getvalue()
@@ -296,7 +297,7 @@ def test_repl_approval_abort_preserves_history(
     def run_turn(task: str) -> str:
         raise ApprovalAborted("approval aborted")
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == []
@@ -314,7 +315,7 @@ def test_repl_invalid_approval_resets_and_continues(
     def run_turn(task: str) -> str:
         raise InvalidApprovalRequestError("bad payload")
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == ["reset"]
@@ -330,7 +331,7 @@ def test_repl_generic_error_keeps_history(monkeypatch: pytest.MonkeyPatch):
     def run_turn(task: str) -> str:
         raise RuntimeError("boom")
 
-    code = cli._repl(run_turn, lambda: resets.append("reset"), output, error)
+    code = repl.run_repl(run_turn, lambda: resets.append("reset"), output, error)
 
     assert code == 0
     assert resets == []
