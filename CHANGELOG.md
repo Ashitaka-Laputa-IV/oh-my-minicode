@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - 三种权限运行模式：`read-only`、`standard`、`trusted-auto`。
@@ -15,6 +17,7 @@
 
 - 移除固定 shell 命令策略与文件路径权限，受控工具统一走人工审批。
 - 重构编码代理提示词体系，按权限模式、交互方式和角色渲染。
+- 重构内部模块划分（`agent`、`approval`、`runner`、`render`、`repl`、`session` 等）并精简 README。
 
 ### Removed
 
