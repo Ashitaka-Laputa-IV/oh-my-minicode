@@ -19,7 +19,7 @@ PERMISSION_DENIED_REASON = (
 
 
 class PermissionMode(StrEnum):
-    """已实现的运行档位；unattended 留待后续独立实现。"""
+    """运行权限档位。"""
 
     READ_ONLY = "read-only"
     STANDARD = "standard"

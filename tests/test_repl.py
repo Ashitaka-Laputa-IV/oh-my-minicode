@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from cli_fakes import install_stubs
+from cli_fakes import make_runtime, run_cli
 from rich.console import Console
 
-from oh_my_minicode import cli, repl
+from oh_my_minicode import repl
 from oh_my_minicode.approval import (
     ApprovalAborted,
     InterruptionRecoveryError,
@@ -123,17 +123,17 @@ def test_interactive_main_wires_decider_and_actions(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = install_stubs(monkeypatch, interactive=True)
+    runtime = make_runtime(monkeypatch, interactive=True)
     monkeypatch.setattr(repl.sys, "stdin", FakeInput("y\n"))
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
-    decide = recorded["decide"]
+    decide = runtime["decide"]
     assert code == 0
     assert callable(decide)
     assert decide({"name": "execute", "args": {}}) is True
-    assert recorded["show_actions"] is True
-    assert recorded["interaction"] == "oneshot"
+    assert runtime["show_actions"] is True
+    assert runtime["interaction"] == "oneshot"
     captured = capsys.readouterr()
     assert "final" in captured.out
     assert "批准执行？[y/N]" in captured.err
@@ -340,19 +340,19 @@ def test_repl_generic_error_keeps_history(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_interactive_flag_requires_tty(monkeypatch: pytest.MonkeyPatch):
-    install_stubs(monkeypatch, interactive=False)
+    runtime = make_runtime(monkeypatch, interactive=False)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["-i"])
+        run_cli(runtime, ["-i"])
 
     assert exc.value.code == 2
 
 
 def test_interactive_flag_rejects_task(monkeypatch: pytest.MonkeyPatch):
-    install_stubs(monkeypatch, interactive=True)
+    runtime = make_runtime(monkeypatch, interactive=True)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["-i", "--task", "hello"])
+        run_cli(runtime, ["-i", "--task", "hello"])
 
     assert exc.value.code == 2
 
@@ -362,28 +362,14 @@ def test_interactive_main_runs_repl(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = install_stubs(monkeypatch, interactive=True)
+    runtime = make_runtime(monkeypatch, interactive=True)
     _feed_inputs(monkeypatch, "hello", "/reset", "/exit")
 
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--session", "s", "-i"])
 
     assert code == 0
-    assert recorded["task"] == "hello"
-    assert recorded["deleted_thread"] == "s"
-    assert recorded["show_actions"] is True
-    assert recorded["interaction"] == "repl"
+    assert runtime["task"] == "hello"
+    assert runtime["deleted_thread"] == "s"
+    assert runtime["show_actions"] is True
+    assert runtime["interaction"] == "repl"
     assert "final" in capsys.readouterr().out
-
-
-def test_interactive_trace_exports_at_exit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    recorded = install_stubs(monkeypatch, interactive=True)
-    _feed_inputs(monkeypatch, "/exit")
-
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "-i", "--trace"])
-
-    assert code == 0
-    assert recorded["instrument"] == ["omn:s"]
-    assert recorded["export"] == [("handle", tmp_path.resolve())]

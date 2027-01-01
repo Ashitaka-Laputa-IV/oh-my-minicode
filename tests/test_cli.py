@@ -1,12 +1,11 @@
 import io
-import sys
 from pathlib import Path
 
 import pytest
-from cli_fakes import install_stubs
+from cli_fakes import FakeRuntime, make_runtime, run_cli
 from rich.console import Console
 
-from oh_my_minicode import __version__, cli, tracing
+from oh_my_minicode import __version__, cli
 from oh_my_minicode.approval import ApprovalAborted, NoFinalAnswerError
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
@@ -27,16 +26,14 @@ def test_main_writes_progress_and_final(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
-    code = cli.main(["--path", str(tmp_path), "--session", "s", "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--session", "s", "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 0
     assert "tool: execute finished" in captured.out
     assert "final" in captured.out
-    assert "instrument" not in recorded
-    assert "export" not in recorded
 
 
 def test_print_final_renders_markdown_on_terminal():
@@ -86,31 +83,29 @@ def test_forced_terminal_env_does_not_mark_redirected_stream_as_terminal(
 
 
 def test_main_passes_path_session_and_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
-    code = cli.main(
-        ["--path", str(tmp_path), "--session", "custom", "--task", "hello", "--trace"]
+    code = run_cli(runtime, 
+        ["--path", str(tmp_path), "--session", "custom", "--task", "hello"]
     )
 
     assert code == 0
-    assert recorded["path"] == tmp_path.resolve()
-    assert recorded["session"] == "custom"
-    assert recorded["task"] == "hello"
-    assert recorded["config"] == {
+    assert runtime["path"] == tmp_path.resolve()
+    assert runtime["session"] == "custom"
+    assert runtime["task"] == "hello"
+    assert runtime["config"] == {
         "configurable": {"thread_id": "custom"},
         "recursion_limit": 100,
     }
-    assert recorded["redactions"] == ("dummy",)
-    assert recorded["decide"] is None
-    assert recorded["show_actions"] is False
-    assert recorded["permission"] is PermissionMode.STANDARD
-    assert recorded["interaction"] == "oneshot"
-    assert recorded["console"] is not None
-    assert recorded["checkpointer"] is recorded["saver"]
-    assert recorded["checkpointer_session"] == "custom"
-    assert recorded["instrument"] == ["omn:custom"]
-    assert recorded["export"] == [("handle", tmp_path.resolve())]
-    assert recorded["settings"] == Settings(
+    assert runtime["redactions"] == ("dummy",)
+    assert runtime["decide"] is None
+    assert runtime["show_actions"] is False
+    assert runtime["permission"] is PermissionMode.STANDARD
+    assert runtime["interaction"] == "oneshot"
+    assert runtime["console"] is not None
+    assert runtime["checkpointer"] is runtime["saver"]
+    assert runtime["checkpointer_session"] == "custom"
+    assert runtime["settings"] == Settings(
         model=DEFAULT_MODEL,
         api_key_env=DEFAULT_API_KEY_ENV,
         request_timeout=None,
@@ -122,37 +117,37 @@ def test_settings_override_model_timeout_and_recursion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
     monkeypatch.setenv(ENV_MODEL, "opencode_go/custom-model")
     monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "12.5")
     monkeypatch.setenv(ENV_RECURSION_LIMIT, "250")
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     assert code == 0
-    assert recorded["settings"] == Settings(
+    assert runtime["settings"] == Settings(
         model="opencode_go/custom-model",
         api_key_env=DEFAULT_API_KEY_ENV,
         request_timeout=12.5,
         recursion_limit=250,
     )
-    assert recorded["config"]["recursion_limit"] == 250
+    assert runtime["config"]["recursion_limit"] == 250
 
 
 def test_custom_api_key_env_reads_and_redacts_value(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
     monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
     monkeypatch.setenv("CUSTOM_OMN_KEY", "custom-secret")
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     assert code == 0
-    assert recorded["api_key"] == "custom-secret"
-    assert recorded["redactions"] == ("custom-secret",)
+    assert runtime["api_key"] == "custom-secret"
+    assert runtime["redactions"] == ("custom-secret",)
 
 
 def test_missing_custom_api_key_names_the_variable(
@@ -160,12 +155,12 @@ def test_missing_custom_api_key_names_the_variable(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
     monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
     monkeypatch.delenv("CUSTOM_OMN_KEY", raising=False)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 2
@@ -192,28 +187,29 @@ def test_invalid_settings_exit_two_before_run(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
     monkeypatch.setenv(variable, value)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello", "--trace"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 2
     assert message in captured.err
-    assert "api_key" not in recorded
-    assert "agent_path" not in recorded
-    assert "instrument" not in recorded
+    assert "api_key" not in runtime
+    assert "agent_path" not in runtime
 
 
 def test_help_ignores_invalid_settings(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
+    runtime = FakeRuntime()
+
     monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "not-a-number")
     monkeypatch.setenv(ENV_RECURSION_LIMIT, "0")
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--help"])
+        run_cli(runtime, ["--help"])
 
     assert exc.value.code == 0
     assert "--task" in capsys.readouterr().out
@@ -223,11 +219,13 @@ def test_version_prints_package_version(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
+    runtime = FakeRuntime()
+
     monkeypatch.setenv(ENV_REQUEST_TIMEOUT, "not-a-number")
     monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--version"])
+        run_cli(runtime, ["--version"])
 
     assert exc.value.code == 0
     assert capsys.readouterr().out.strip() == f"omn {__version__}"
@@ -246,10 +244,12 @@ def test_help_uses_configured_api_key_env(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
+    runtime = FakeRuntime()
+
     monkeypatch.setenv(ENV_API_KEY_ENV, "CUSTOM_OMN_KEY")
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--help"])
+        run_cli(runtime, ["--help"])
 
     text = capsys.readouterr().out
     assert exc.value.code == 0
@@ -257,132 +257,57 @@ def test_help_uses_configured_api_key_env(
     assert ENV_API_KEY_ENV in text
 
 
-def test_export_trace_writes_to_omn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    calls: list[tuple] = []
-
-    class Handle:
-        def close(self, reason: str) -> None:
-            calls.append(("close", reason))
-
-    class Result:
-        returncode = 0
-        stdout = "VERIFIED\n"
-        stderr = ""
-
-    def fake_run(command: list[str], **kwargs: object) -> Result:
-        calls.append(("run", command, kwargs))
-        return Result()
-
-    monkeypatch.setattr(tracing, "_flush_trace", lambda: calls.append(("flush",)))
-    monkeypatch.setattr(tracing.subprocess, "run", fake_run)
-
-    tracing.export_trace(Handle(), tmp_path)
-
-    assert calls[0] == ("flush",)
-    assert calls[1] == ("close", "omn finished")
-    _, command, kwargs = calls[2]
-    assert command[:4] == [sys.executable, "-m", "tracekit", "last"]
-    assert command[-2:] == ["-o", str(tmp_path / ".omn" / "last.tkb")]
-    assert kwargs["capture_output"] is True
-    err = capsys.readouterr().err
-    assert "已导出并校验" in err
-    assert str(tmp_path / ".omn" / "last.tkb") in err
-    assert "VERIFIED" not in err
 
 
-def test_trace_export_finishes_after_final_answer(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    order: list[str] = []
-    install_stubs(monkeypatch)
-    monkeypatch.setattr(
-        cli,
-        "export_trace",
-        lambda handle, path, console=None: order.append("export"),
-    )
-    monkeypatch.setattr(
-        cli, "print_final", lambda text, console: order.append("final")
-    )
-
-    code = cli.main(
-        ["--path", str(tmp_path), "--task", "hello", "--trace"]
-    )
-
-    assert code == 0
-    assert order == ["final", "export"]
 
 
-def test_export_trace_failure_only_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
-):
-    class Handle:
-        def close(self, reason: str) -> None:
-            pass
-
-    class Result:
-        returncode = 1
-        stdout = ""
-        stderr = "boom\n"
-
-    monkeypatch.setattr(tracing, "_flush_trace", lambda: None)
-    monkeypatch.setattr(tracing.subprocess, "run", lambda *args, **kwargs: Result())
-
-    tracing.export_trace(Handle(), tmp_path)
-
-    err = capsys.readouterr().err
-    assert "导出失败" in err
-    assert "tracekit last -o" in err
-    assert "boom" not in err
 
 
 def test_missing_task_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--path", str(tmp_path)])
+        run_cli(runtime, ["--path", str(tmp_path)])
 
     assert exc.value.code == 2
 
 
 def test_missing_api_key_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
     monkeypatch.delenv("OPENCODE_GO_API_KEY")
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 2
     assert captured.out == ""
     assert "OPENCODE_GO_API_KEY" in captured.err
-    assert "instrument" not in recorded
-    assert "export" not in recorded
 
 
 def test_relative_path_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--path", ".", "--task", "hello"])
+        run_cli(runtime, ["--path", ".", "--task", "hello"])
 
     assert exc.value.code == 2
     assert "absolute" in capsys.readouterr().err.lower()
 
 
 def test_missing_directory_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--path", str(tmp_path / "missing"), "--task", "hello"])
+        run_cli(runtime, ["--path", str(tmp_path / "missing"), "--task", "hello"])
 
     assert exc.value.code == 2
 
 
 def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--help"])
+        run_cli(runtime, ["--help"])
 
     text = capsys.readouterr().out
     assert exc.value.code == 0
@@ -391,7 +316,6 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
         "-i",
         "--path",
         "--session",
-        "--trace",
         "--permission",
         "OPENCODE_GO_API_KEY",
         ".omn/",
@@ -405,27 +329,27 @@ def test_help_lists_contract(monkeypatch: pytest.MonkeyPatch, capsys):
 
 
 def test_yes_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--path", str(tmp_path), "--yes", "--task", "hello"])
+        run_cli(runtime, ["--path", str(tmp_path), "--yes", "--task", "hello"])
 
     assert exc.value.code == 2
 
 
 def test_acp_flag_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--path", str(tmp_path), "--acp"])
+        run_cli(runtime, ["--path", str(tmp_path), "--acp"])
 
     assert exc.value.code == 2
 
 
 def test_agent_error_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch, error=RuntimeError("boom"))
+    runtime = make_runtime(monkeypatch, error=RuntimeError("boom"))
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -439,9 +363,9 @@ def test_long_error_stays_single_line(
     capsys,
 ):
     message = "x" * 200
-    install_stubs(monkeypatch, error=RuntimeError(message))
+    runtime = make_runtime(monkeypatch, error=RuntimeError(message))
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     err = capsys.readouterr().err
     assert code == 1
@@ -449,9 +373,9 @@ def test_long_error_stays_single_line(
 
 
 def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
+    runtime = make_runtime(monkeypatch, error=NoFinalAnswerError("agent produced no final answer"))
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -460,14 +384,14 @@ def test_missing_final_answer_exits_one(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_default_path_and_session(monkeypatch: pytest.MonkeyPatch):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
-    code = cli.main(["--task", "hello"])
+    code = run_cli(runtime, ["--task", "hello"])
 
     assert code == 0
-    assert recorded["path"] == Path.cwd().resolve()
-    assert recorded["session"] == "default"
-    assert recorded["checkpointer_session"] == "default"
+    assert runtime["path"] == Path.cwd().resolve()
+    assert runtime["session"] == "default"
+    assert runtime["checkpointer_session"] == "default"
 
 
 def test_approval_abort_exits_one(
@@ -475,9 +399,9 @@ def test_approval_abort_exits_one(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    install_stubs(monkeypatch, error=ApprovalAborted("approval aborted"))
+    runtime = make_runtime(monkeypatch, error=ApprovalAborted("approval aborted"))
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -490,9 +414,9 @@ def test_non_tty_prints_startup_notice(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    install_stubs(monkeypatch, interactive=False)
+    runtime = make_runtime(monkeypatch, interactive=False)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 0
@@ -505,9 +429,9 @@ def test_keyboard_interrupt_exits_one(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    install_stubs(monkeypatch, error=KeyboardInterrupt())
+    runtime = make_runtime(monkeypatch, error=KeyboardInterrupt())
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -519,23 +443,23 @@ def test_main_passes_mcp_tools_to_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = install_stubs(monkeypatch)
-    recorded["mcp_tools"] = ["mcp-tool"]
+    runtime = make_runtime(monkeypatch)
+    runtime["mcp_tools"] = ["mcp-tool"]
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     assert code == 0
-    assert recorded["mcp_path"] == tmp_path.resolve()
-    assert recorded["extra_tools"] == ["mcp-tool"]
+    assert runtime["mcp_path"] == tmp_path.resolve()
+    assert runtime["extra_tools"] == ["mcp-tool"]
 
 
 def test_main_read_only_skips_mcp_and_wires_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
-    code = cli.main(
+    code = run_cli(runtime, 
         [
             "--path",
             str(tmp_path),
@@ -547,18 +471,18 @@ def test_main_read_only_skips_mcp_and_wires_agent(
     )
 
     assert code == 0
-    assert recorded["permission"] is PermissionMode.READ_ONLY
-    assert recorded["extra_tools"] == []
-    assert "mcp_path" not in recorded
+    assert runtime["permission"] is PermissionMode.READ_ONLY
+    assert runtime["extra_tools"] == []
+    assert "mcp_path" not in runtime
 
 
 def test_main_trusted_auto_wires_agent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    recorded = install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
-    code = cli.main(
+    code = run_cli(runtime, 
         [
             "--path",
             str(tmp_path),
@@ -570,7 +494,7 @@ def test_main_trusted_auto_wires_agent(
     )
 
     assert code == 0
-    assert recorded["permission"] is PermissionMode.TRUSTED_AUTO
+    assert runtime["permission"] is PermissionMode.TRUSTED_AUTO
 
 
 def test_main_reports_mcp_setup_error(
@@ -578,42 +502,24 @@ def test_main_reports_mcp_setup_error(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     def broken(path: Path):
         raise RuntimeError("MCP 配置坏了")
 
-    monkeypatch.setattr(cli, "load_mcp_tools", broken)
+    monkeypatch.setattr(runtime, "load_mcp_tools", broken)
 
-    code = cli.main(["--path", str(tmp_path), "--task", "hello"])
+    code = run_cli(runtime, ["--path", str(tmp_path), "--task", "hello"])
 
     assert code == 2
     assert "MCP 配置坏了" in capsys.readouterr().err
 
 
 def test_help_mentions_mcp_config(monkeypatch: pytest.MonkeyPatch, capsys):
-    install_stubs(monkeypatch)
+    runtime = make_runtime(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["--help"])
+        run_cli(runtime, ["--help"])
 
     assert exc.value.code == 0
     assert ".omn/mcp.json" in capsys.readouterr().out
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

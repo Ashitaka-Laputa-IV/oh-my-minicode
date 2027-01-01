@@ -35,10 +35,6 @@ def _parse_env(text: str) -> dict[str, str]:
     return values
 
 
-def test_readme_has_single_trace_section():
-    readme = _read("README.md")
-
-    assert readme.count("## 可追溯记录") == 1
 
 
 def test_example_env_matches_config_constants():

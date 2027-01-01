@@ -1,8 +1,11 @@
 import argparse
 import os
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 from oh_my_minicode import __version__
 from oh_my_minicode.agent import build_agent, build_model
@@ -20,7 +23,18 @@ from oh_my_minicode.render import make_console, print_error, print_final
 from oh_my_minicode.repl import is_interactive, make_decider, run_repl
 from oh_my_minicode.runner import run
 from oh_my_minicode.session import build_checkpointer
-from oh_my_minicode.tracing import export_trace, start_trace
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """CLI 的外部依赖；测试可以注入假实现。"""
+
+    is_interactive: Callable[..., bool] = is_interactive
+    load_mcp_tools: Callable[..., list[Any]] = load_mcp_tools
+    build_model: Callable[..., Any] = build_model
+    build_checkpointer: Callable[..., Any] = build_checkpointer
+    build_agent: Callable[..., Any] = build_agent
+    run: Callable[..., str] = run
 
 
 def _package_version() -> str:
@@ -58,11 +72,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="会话名称（默认：default）。",
     )
     parser.add_argument(
-        "--trace",
-        action="store_true",
-        help="用 Tracekit 记录并签名本次运行（默认关闭）。",
-    )
-    parser.add_argument(
         "--permission",
         type=PermissionMode,
         choices=list(PermissionMode),
@@ -93,8 +102,9 @@ def _reconfigure_streams() -> None:
             reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, runtime: Runtime | None = None) -> int:
     _reconfigure_streams()
+    runtime = runtime or Runtime()
     parser = build_parser()
     args = parser.parse_args(argv)
     out_console = make_console(sys.stdout)
@@ -118,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         print_error(err_console, f"{settings.api_key_env} is not set")
         return 2
 
-    tty = is_interactive()
+    tty = runtime.is_interactive()
     if args.interactive and not tty:
         parser.error("-i/--interactive requires a terminal on stdin and stderr")
     if not tty and args.permission is PermissionMode.STANDARD:
@@ -130,22 +140,21 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         # read-only 不连接 MCP server，避免启动阶段就产生网络调用。
-        mcp_tools = [] if args.permission is PermissionMode.READ_ONLY else load_mcp_tools(path)
+        mcp_tools = (
+            [] if args.permission is PermissionMode.READ_ONLY else runtime.load_mcp_tools(path)
+        )
     except Exception as exc:  # noqa: BLE001 - 启动阶段 fail closed
         print_error(err_console, str(exc))
         return 2
 
     try:
-        trace_handle = None
-        if args.trace:
-            trace_handle = start_trace(f"omn:{args.session}")
-        model = build_model(api_key, args.session, settings)
+        model = runtime.build_model(api_key, args.session, settings)
         config = {
             "configurable": {"thread_id": args.session},
             "recursion_limit": settings.recursion_limit,
         }
-        with build_checkpointer(path, args.session) as checkpointer:
-            agent = build_agent(
+        with runtime.build_checkpointer(path, args.session) as checkpointer:
+            agent = runtime.build_agent(
                 model,
                 path,
                 checkpointer=checkpointer,
@@ -155,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             def run_turn(task: str) -> str:
-                return run(
+                return runtime.run(
                     agent,
                     task,
                     config,
@@ -176,8 +185,6 @@ def main(argv: list[str] | None = None) -> int:
                     out_console,
                     err_console,
                 )
-        if trace_handle is not None:
-            export_trace(trace_handle, path, err_console)
         return code
     except KeyboardInterrupt:
         print_error(err_console, "interrupted")
