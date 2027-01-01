@@ -1,5 +1,4 @@
 import argparse
-import asyncio
 import os
 import sys
 from importlib import metadata
@@ -35,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     api_key_env = os.environ.get(ENV_API_KEY_ENV) or DEFAULT_API_KEY_ENV
     parser = argparse.ArgumentParser(
         prog="omn",
-        description="在工作区中运行代码代理（一次性任务、交互式 REPL 或 ACP server）。",
+        description="在工作区中运行代码代理（一次性任务或交互式 REPL）。",
         epilog=(
             f"运行前请设置 {api_key_env}（可用 {ENV_API_KEY_ENV} 指定变量名）。"
             f"历史记录保存在 <path>/{OMN_DIR_NAME}/<session>-<hash>.sqlite 下，并已被 git 忽略。"
@@ -44,9 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
             "非终端环境默认拒绝；trusted-auto 全部批准。"
             f"工作区 {OMN_DIR_NAME}/mcp.json 里的 HTTP MCP 工具在非 read-only 模式加载，"
             "并和受控工具一样按权限模式处理。"
-            "-i/--interactive、--task、--acp 三选一；REPL 里 /help 查看命令，/exit 退出。"
-            "--acp 启动 ACP server，用 --path 指定工作区；stdout 只输出 ACP 协议，"
-            "不能与 --trace 同用。"
+            "-i/--interactive 与 --task 二选一；REPL 里 /help 查看命令，/exit 退出。"
             "退出码：0 正常结束，1 运行中止或没有最终回答，2 还没开始。"
         ),
     )
@@ -83,12 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-i",
         "--interactive",
         action="store_true",
-        help="启动交互式 REPL；与 --task、--acp 互斥。",
-    )
-    task.add_argument(
-        "--acp",
-        action="store_true",
-        help="启动 stdio ACP server；与 --task、-i 互斥。",
+        help="启动交互式 REPL；与 --task 互斥。",
     )
     return parser
 
@@ -126,13 +118,10 @@ def main(argv: list[str] | None = None) -> int:
         print_error(err_console, f"{settings.api_key_env} is not set")
         return 2
 
-    if args.acp and args.trace:
-        parser.error("--trace cannot be used with --acp")
-
     tty = is_interactive()
     if args.interactive and not tty:
         parser.error("-i/--interactive requires a terminal on stdin and stderr")
-    if not args.acp and not tty and args.permission is PermissionMode.STANDARD:
+    if not tty and args.permission is PermissionMode.STANDARD:
         err_console.print(
             "[dim]非交互环境：需要审批的工具会被拒绝。[/]",
             highlight=False,
@@ -147,18 +136,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        if args.acp:
-            from oh_my_minicode import acp_server
-
-            return asyncio.run(
-                acp_server.serve(
-                    path,
-                    api_key,
-                    mcp_tools,
-                    settings=settings,
-                    permission=args.permission,
-                )
-            )
         trace_handle = None
         if args.trace:
             trace_handle = start_trace(f"omn:{args.session}")
