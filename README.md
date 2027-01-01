@@ -1,6 +1,6 @@
 # oh-my-minicode
 
-一个使用 deepagents 构建的最小 code-agent。命令名是 `omn`。
+使用 deepagents 构建的最小 code-agent，命令名 `omn`。支持一次性任务和交互式 REPL。
 
 ## 安装
 
@@ -8,140 +8,74 @@
 uv sync
 ```
 
-默认需要设置 OpenCode Go 的 API key：
+默认使用 OpenCode Go，需要设置 API key：
 
 ```powershell
 $env:OPENCODE_GO_API_KEY = "..."
 ```
 
-## 环境变量
-
-运行时配置只通过环境变量覆盖，不设置时保持默认行为：
+运行时配置只通过环境变量覆盖：
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `OMN_MODEL` | `opencode_go/hy4-flash` | 传给 `ChatLiteLLM(model=...)` 的模型名 |
-| `OMN_API_KEY_ENV` | `OPENCODE_GO_API_KEY` | CLI 从这里指定的环境变量读取密钥 |
-| `OMN_REQUEST_TIMEOUT` | 未设置 | 设置时作为 `request_timeout` 传给 `ChatLiteLLM`，必须为正数 |
+| `OMN_API_KEY_ENV` | `OPENCODE_GO_API_KEY` | 从这里指定的环境变量读取密钥 |
+| `OMN_REQUEST_TIMEOUT` | 未设置 | 传给 `ChatLiteLLM` 的 `request_timeout`，必须为正数 |
 | `OMN_RECURSION_LIMIT` | `100` | 运行配置的 `recursion_limit`，必须为正整数 |
 
-`OMN_REQUEST_TIMEOUT` 和 `OMN_RECURSION_LIMIT` 非法时会在运行前报错并返回退出码 2。`--help` 不受这些环境影响。
+`OMN_REQUEST_TIMEOUT` 和 `OMN_RECURSION_LIMIT` 非法时在运行前报错并返回退出码 2；`--help` 不受影响。
 
 ## 使用
 
 ```bash
 omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一下类型错误"
-```
-
-- `--path` 必须是绝对路径，默认当前目录。
-- `--task` 是任务，和 `-i` 二选一。
-- `-i` / `--interactive` 进入交互式 REPL。
-- `--session` 是会话名，默认 `default`。
-- `--permission` 选择 `read-only`、`standard`（默认）或 `trusted-auto`。
-- `--version` 打印版本号并退出。
-
-不带 `-i` 时每次命令只跑一轮，`standard` 下过程中可以多次暂停等待审批。过程（工具名、参数、结果摘要）、审批提示和最终回答都直接输出。
-
-## 交互模式
-
-```bash
 omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 ```
 
-每行输入一个任务，回车执行；同一个 `--session` 会保留上下文。输入 `/help` 查看命令，`/reset` 清空当前会话历史，`/exit` 或 `/quit` 退出。
+- `--path`：工作区绝对路径，默认当前目录。
+- `--task` 与 `-i` / `--interactive` 二选一；不带 `-i` 时每次只跑一轮。
+- `--session`：会话名，默认 `default`。
+- `--permission`：`read-only`、`standard`（默认）或 `trusted-auto`。
+- `--version`：打印版本号并退出。
 
-在一轮执行中按 Ctrl-C 会中断该轮并保留当前会话历史，后续输入新指令可转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。
+REPL 每行输入一个任务，同一个 `--session` 保留上下文；`/help` 查看命令，`/reset` 清空历史，`/exit` 或 `/quit` 退出。一轮中按 Ctrl-C 会中断该轮但保留历史，可继续输入新指令转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端。
 
-## 权限模式与工具审批
+## 权限与审批
 
 | 模式 | 行为 |
 | --- | --- |
-| `read-only` | 只允许 `ls`、`read_file`、`glob`、`grep` 等只读文件工具；`execute`、`write_file`、`edit_file`、`delete` 和 MCP 直接拒绝，不进入审批 |
-| `standard` | 默认模式；`execute`、写/改/删和 MCP 在执行前等待人工审批 |
-| `trusted-auto` | 当前所有工具调用都自动批准，不进入人工审批 |
+| `read-only` | 只允许只读文件工具；`execute`、`write_file`、`edit_file`、`delete` 和 MCP 直接拒绝，不进入审批 |
+| `standard` | 默认模式；`execute`、写/改/删和 MCP 执行前等待人工审批 |
+| `trusted-auto` | 所有工具调用自动批准，不进入审批 |
 
-`read-only` 只限制工具类型，目前没有敏感路径白名单/黑名单；能读到的普通文件与默认模式相同。
-
-`standard` 下，以下工具在执行前会暂停：
-
-- `execute`
-- `write_file`
-- `edit_file`
-- `delete`
-
-终端里会逐个显示工具名和参数。输入 `y` 或 `yes` 批准；`n`、`no` 或空输入拒绝；其他文本直接作为拒绝理由回传给模型，让模型在下一轮调整做法。`write_file` 和 `edit_file` 显示文件路径和内容预览，`delete` 显示要删的路径。
-
-非终端环境（stdin 不是终端）默认拒绝所有受控调用，并给出启动提示和逐项拒绝记录。
-
-一次暂停里有多个动作时，逐个问完才恢复；少一个决定就不提交。提示时按 Ctrl-C 或 EOF，会放弃本次调用，不执行受控工具；一次性运行退出 1，交互模式回到提示符并保留历史。
-
-审批提示会复用现有的 API key 脱敏，但预览可能被截断，控制字符不额外转义，其他凭据也不保证被隐藏。不要把审批提示当成数据防泄漏工具。
+`read-only` 只按工具类型限制，没有敏感路径黑白名单。`standard` 下会逐个显示受控工具的参数：输入 `y` 或 `yes` 批准，`n`、`no` 或空输入拒绝，其他文本作为拒绝理由回传给模型。一次暂停有多个动作时逐个问完才恢复；提示时按 Ctrl-C 或 EOF 放弃本次调用（一次性运行退出 1，REPL 回到提示符并保留历史）。非终端环境默认拒绝所有受控调用。审批预览复用 API key 脱敏，但不保证隐藏其他凭据。
 
 ## 退出码
 
-- `0`：正常结束，有最终回答。拒绝工具但模型仍给出最终回答时也是 0。
-- `1`：已经开始跑，但没跑完（异常、没有最终回答、审批中止或中断结构非法，或 API key 被端点拒绝）。
-- `2`：还没开始跑（缺 `--task`、`--path` 不是绝对路径或无效、没有 key）。
+- `0`：正常结束并有最终回答；拒绝工具但模型仍给出最终回答也是 0。
+- `1`：开始运行但没跑完（异常、没有最终回答、审批中止或中断结构非法等）。
+- `2`：还没开始跑（缺 `--task`、`--path` 无效、配置非法或没有 key）。
 
-命令或工具本身失败不算 CLI 失败，它只是工具结果，agent 可以继续处理。
+命令或工具本身失败只是工具结果，不算 CLI 失败。
 
-## 对话历史
+## 会话历史
 
-对话保存在 `<path>/.omn/` 下，每个 session 使用独立数据库。文件名由会话名和哈希组成：会话名里 `[A-Za-z0-9._-]` 之外的字符替换为 `_`，去掉首尾的 `.` 和 `_`，为空时用 `default`；哈希是原始会话名 UTF-8 的 SHA-256 前 8 位，用于避免不同会话重名，完整格式是 `<安全化会话名>-<8位哈希>.sqlite`（例如 `fix-tests` 对应 `fix-tests-8cee8848.sqlite`）。`.omn/` 里有 `.gitignore`，数据库不会被 git 跟踪。
+对话保存在 `<path>/.omn/` 下，每个 session 独立 SQLite 数据库。文件名格式为 `<安全化会话名>-<8位哈希>.sqlite`，会话名只保留 `[A-Za-z0-9._-]`，哈希取原始会话名 SHA-256 前 8 位；例如 `fix-tests` 对应 `fix-tests-8cee8848.sqlite`。`.omn/.gitignore` 已忽略数据库。
 
-同一个 `--session` 会接着上次的对话；换一个 `--session` 就是新对话。`AGENTS.md` 会在会话第一次运行时快照；一次性运行里改了文件要换新 session 才会生效。REPL 里的 `/reset` 会清空当前会话的对话历史，下一轮会重新读取 `AGENTS.md`。
+同一个 `--session` 会接着上次的对话；`AGENTS.md` 在会话第一次运行时快照，修改后需换新 session 或 `/reset`。同一 session 不要并发运行；进程在审批暂停中退出后，下次同 session 会把遗留调用标记为未完成并继续，旧动作可能已产生副作用，干净重试请换 `--session`。SQLite 是明文，可能包含工具读到的内容和审批参数，请把 `.omn/` 当敏感目录管理，删除它可以清历史；文件工具会拒绝读写 `.omn/`。
 
-同一个 session 不要并发跑多个 `omn`；SQLite 会锁。不同 session 使用不同数据库。一个打开的审批提示也算正在运行，同 session 再启动会丢弃待审批调用。
+## 仓库配置与工具
 
-如果进程在暂停中退出，下一次同 session 运行会把遗留调用标记为未完成并继续。旧动作可能已经产生部分副作用；想要干净重试，换一个 `--session`。
-
-SQLite 里是明文对话，可能包含工具读到的内容和审批参数。把 `.omn/` 当敏感目录，不要提交；删除它可以清历史。
-
-## AGENTS.md
-
-`--path` 下的 `AGENTS.md` 通过 deepagents 的 `MemoryMiddleware` 加载进系统提示词。它被视为该仓库的指令；只在你信任的仓库里运行。
-
-## Skills
-
-在 `--path` 下建 `skills/<name>/SKILL.md` 就会启用 skills；没有 `skills/` 目录时不加载，也不会出现在提示词里。启动时只把每个 skill 的 `name` 和 `description`（YAML frontmatter）列进系统提示词，agent 判断相关时再用 `read_file` 读完整内容。skill 目录里的脚本和参考文件也按需读取。
-
-```markdown
----
-name: release-check
-description: 发布前检查版本号、变更日志和测试。用户提到发布或 release 时使用。
----
-
-# Release check
-
-1. 检查版本号。
-2. 更新 CHANGELOG。
-3. 跑测试。
-```
-
-`name` 必须和目录名一致，只能用小写字母、数字和连字符。每次 `omn` 运行都会重新扫描，同一个 session 里新增或修改的 skill 下次运行就生效。主 agent 和 general-purpose 子代理看到同一组 skills，并通过 `/skills/...` 虚拟路径读取。Skills 是仓库提供的指令，和 `AGENTS.md` 一样只在你信任的仓库里运行。
-
-## MCP 工具
-
-在 `--path` 下建 `.omn/mcp.json` 就会加载 MCP server。`omn` 首次运行时会写 `.omn/.gitignore`，但仓库仍可能自带这个文件；不要把配置提交到仓库。示例见 [`docs/mcp.example.json`](docs/mcp.example.json)，复制为 `<path>/.omn/mcp.json` 后按需修改。
-
-- 只支持 `url`（http/https，streamable HTTP）；不支持 stdio 或 `transport` 配置。
-- 工具名加 `<server>_` 前缀，例如 `docs_search_docs_by_lang_chain`，避免和内置工具重名。
-- `standard` 下所有 MCP 工具调用前都会暂停审批，和 `execute` 等工具一样；非终端默认拒绝。`trusted-auto` 自动批准，`read-only` 启动时不连接 MCP server。
-- 启动时连接并发现工具。任一 server 失败或工具重名，`omn` 会在开始任务前退出 2。
-- MCP 调用串行执行；需要用户输入的 MCP 请求会自动 decline，调用继续。
-- 启动时会连接配置里的 URL；只在你信任的仓库里使用。工具描述会进入模型上下文。
-
-## 上下文压缩
-
-`create_deep_agent` 默认在接近模型上下文上限时自动摘要旧消息，被压缩的历史会卸载到 `/conversation_history/` 后端。agent 另有 `compact_conversation` 工具，可在任务切换或长输出之后主动压缩，不必等到自动阈值；它不会关闭自动摘要。压缩会保留最近的消息，摘要以带 `summarization` 标记的 `HumanMessage` 出现在后续模型调用中。
+- `AGENTS.md`：通过 deepagents 的 `MemoryMiddleware` 加载为仓库指令，只在你信任的仓库里运行。
+- `skills/<name>/SKILL.md`：启动时把 `name` 和 `description`（YAML frontmatter）列进提示词，agent 按需用 `read_file` 读取完整内容。`name` 必须与目录名一致，只能用小写字母、数字和连字符；每次运行重新扫描，主 agent 和 general-purpose 子代理共享同一组 skills。
+- `.omn/mcp.json`：配置 HTTP MCP server，示例见 [`docs/mcp.example.json`](docs/mcp.example.json)。只支持 `url`（streamable HTTP），不支持 stdio 或 `transport`；工具名加 `<server>_` 前缀；启动时连接发现，任一失败或重名则在任务开始前退出 2；调用串行执行，需要用户输入的请求自动 decline；`read-only` 不连接，`standard` 调用前审批。不要把配置提交到仓库。
+- 上下文压缩：接近模型上下文上限时自动摘要旧消息并卸载到 `/conversation_history/`；agent 也可用 `compact_conversation` 工具主动压缩。
 
 ## 安全边界
 
-`execute` 工具直接在你的机器上运行 shell，只继承 allowlist 内的运行变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 等密钥变量不会传入子进程，但代理或镜像 URL 若带凭据会被子进程读到。`SSH_AUTH_SOCK` 不在 allowlist 内，execute 里的 `git` 不能使用 SSH agent 认证远端。没有内置命令限制、危险命令规则或文件路径权限；`standard` 由人工审批控制副作用，`trusted-auto` 全部批准，`read-only` 只按工具类型禁止 shell 和变更。
+`execute` 直接在你的机器上以你的权限运行 shell，只继承 allowlist 内的变量（`PATH`、`HOME`、`TEMP`、`HTTP_PROXY`、`PIP_INDEX_URL` 等）；API key 不会传入子进程，但带凭据的代理或镜像 URL 会被子进程读到，`SSH_AUTH_SOCK` 不在 allowlist 内。
 
-审批是执行前的人工复查点，`standard` 在非终端环境默认拒绝受控工具。提示词会要求 agent 不读取 API key、token、`.env` 和私钥，但这是提示词约束，不是强制隔离，也不会阻止已批准的工具调用。
-
-这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`；`.omn/` 除外，文件工具会拒绝读写）；`trusted-auto` 相当于预先批准全部调用。`read-only` 也只是工具门禁，不保护敏感文件内容。需要更强隔离时，用 VM 或 sandbox backend。
+这不是沙箱：审批通过后 `execute` 可以运行任意命令，文件工具也可以读写工作区内的任意路径（包括 `.env` 和 `.git`，但拒绝 `.omn/`）；`trusted-auto` 相当于预先批准全部调用，`read-only` 也只是工具门禁，不保护敏感文件内容。提示词要求 agent 不读取密钥和 `.env`，但这只是提示词约束。需要更强隔离时使用 VM 或 sandbox backend。
 
 ## 开发
 
@@ -151,4 +85,4 @@ uv run ruff check .
 uv run pytest -q --cov=oh_my_minicode --cov-report=term-missing
 ```
 
-覆盖率下限 90%，配置在 `pyproject.toml`；新增代码自带测试，不要靠降低下限过 CI。贡献流程和发布步骤见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+覆盖率下限 90%，配置在 `pyproject.toml`；新增代码要带测试，不要靠降低下限过 CI。贡献流程和发布步骤见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
