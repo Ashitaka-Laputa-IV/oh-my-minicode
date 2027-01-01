@@ -50,7 +50,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 
 每行输入一个任务，回车执行；同一个 `--session` 会保留上下文。输入 `/help` 查看命令，`/reset` 清空当前会话历史，`/exit` 或 `/quit` 退出。
 
-在一轮执行中按 Ctrl-C 会中断该轮并保留当前会话历史，后续输入新指令可转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
+在一轮执行中按 Ctrl-C 会中断该轮并保留当前会话历史，后续输入新指令可转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。
 
 ## 权限模式与工具审批
 
@@ -60,7 +60,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 | `standard` | 默认模式；`execute`、写/改/删和 MCP 在执行前等待人工审批 |
 | `trusted-auto` | 当前所有工具调用都自动批准，不进入人工审批 |
 
-`read-only` 只限制工具类型，目前没有敏感路径白名单/黑名单；能读到的普通文件与默认模式相同。`unattended` 暂未实现。
+`read-only` 只限制工具类型，目前没有敏感路径白名单/黑名单；能读到的普通文件与默认模式相同。
 
 `standard` 下，以下工具在执行前会暂停：
 
@@ -96,20 +96,6 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 如果进程在暂停中退出，下一次同 session 运行会把遗留调用标记为未完成并继续。旧动作可能已经产生部分副作用；想要干净重试，换一个 `--session`。
 
 SQLite 里是明文对话，可能包含工具读到的内容和审批参数。把 `.omn/` 当敏感目录，不要提交；删除它可以清历史。
-
-## 可追溯记录
-
-默认不启用。加 `--trace` 时，本次运行会用 [Tracekit](https://github.com/Cygnux-Labs/Tracekit) 启动（或复用）本机 dev signer，记录并签名每个工具调用；成功结束后自动执行 `tracekit last -o "<工作区>\.omn\last.tkb"`，把 `.tkb` 和 `trust.json` 写到工作区的 `.omn/`（已被 git 忽略），校验结果打到 stderr。导出失败只警告，不影响任务结果。不加 `--trace` 时不启动 signer，也不产生记录。
-
-```bash
-omn --path "C:\Users\you\repos\other-repo" --task "修一下类型错误" --trace
-tracekit view --dev  # 查看所有运行
-
-# 需要手动重跑导出时：
-tracekit last -o "C:\Users\you\repos\other-repo\.omn\last.tkb"
-```
-
-自动导出取最新一条 run；并行跑多个会话时用 `tracekit export --v2 --run <id>` 指定。签名记录本身保存在本机 Tracekit 数据目录（Windows 是 `%LOCALAPPDATA%\tracekit`），不写进工作区。被策略 hold 的调用需要人工批准；一次性 `omn` 不会等待，会以退出码 1 结束。dev signer 与 agent 同用户，能发现记录被改动，但不能防同一用户改写；需要更强保证时把 signer 放到 agent 够不到的地方。
 
 ## AGENTS.md
 
