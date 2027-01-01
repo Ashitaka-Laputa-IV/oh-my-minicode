@@ -10,19 +10,6 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "agent-client-protocol"
-version = "1.1.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "pydantic-core" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/36/d3b373c96fbfe5dd76ad70b25826b2017cf5ffe61df2a19d85e5947c0d0c/agent_client_protocol-1.1.0.tar.gz", hash = "sha256:1ef6932a0d95aed6bed4fc9680ce78f3d552780b7fe4704722a177a1ea445040", size = 204148, upload-time = "2026-11-26T00:49:55.969Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a9/d1/2566083a7bd351a19a68c767974167271c4cdb754443c3137fe14653deb2/agent_client_protocol-1.1.0-py3-none-any.whl", hash = "sha256:41c0860f28eee5dcc32c1e22d451008eb8280872dad5f938360a252021e52fd1", size = 134977, upload-time = "2026-11-26T00:49:54.504Z" },
-]
-
-[[package]]
 name = "aiofile"
 version = "3.12.3"
 source = { registry = "https://pypi.org/simple" }
@@ -810,20 +797,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/b7/2df1ac7c2e8433ee8eeba1e9c9bd50e06eec37cb283351b5dac6a46c5078/deepagents-0.7.56.tar.gz", hash = "sha256:033607929054c8f9efa676a17c81c5714d06750cc972cff9346d38c3f4a8e443", size = 371329, upload-time = "2026-12-23T00:43:56.647Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/fe/3b83b69dfff70ab14042607fcaa31c89db1fb0b7cbfbf025b2b95c35ad4f/deepagents-0.7.56-py3-none-any.whl", hash = "sha256:a806f0f5c30ff95e916a9af93ebe56676c13f52e7b3df26ba1f2dbe0d01cfb1c", size = 404590, upload-time = "2026-12-23T00:43:55.202Z" },
-]
-
-[[package]]
-name = "deepagents-acp"
-version = "0.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "agent-client-protocol" },
-    { name = "deepagents" },
-    { name = "python-dotenv" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/73/f8/b4c4951073d14f39f10efb477dcd69be45e3a8f2768fd145fee5374ed609/deepagents_acp-0.1.1.tar.gz", hash = "sha256:7a50c4902685a13367078f6ca411cbb125b4bca3852ad338bff82f8730c07463", size = 13023537, upload-time = "2026-12-11T23:31:50.873Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/cd/cd90ca5887aa12b64bdd37e3a205d6d19823ab58c447399b9ee8c20edf82/deepagents_acp-0.1.1-py3-none-any.whl", hash = "sha256:8f8eeef6942fb565b39d134a88ddeb14363caac9aad8f965b29d6f387979f1d6", size = 22642, upload-time = "2026-12-11T23:31:49.674Z" },
 ]
 
 [[package]]
@@ -2188,9 +2161,7 @@ wheels = [
 name = "oh-my-minicode"
 source = { editable = "." }
 dependencies = [
-    { name = "agent-client-protocol" },
     { name = "deepagents" },
-    { name = "deepagents-acp" },
     { name = "langchain", extra = ["mcp"] },
     { name = "langchain-litellm" },
     { name = "langgraph-checkpoint-sqlite" },
@@ -2207,9 +2178,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agent-client-protocol", specifier = ">=1.0,<2" },
     { name = "deepagents", specifier = ">=0.7.44,<0.8" },
-    { name = "deepagents-acp", specifier = "==0.1.1" },
     { name = "langchain", extras = ["mcp"], specifier = ">=1.5.2,<2" },
     { name = "langchain-litellm", specifier = ">=0.12.0" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.1.3" },

@@ -25,7 +25,7 @@ ALL_CONTEXTS = [
     )
     for permission, interaction, role, has_mcp in itertools.product(
         PermissionMode,
-        ("oneshot", "repl", "acp"),
+        ("oneshot", "repl"),
         ("main", "subagent"),
         (False, True),
     )
@@ -133,7 +133,6 @@ def test_standard_prompt_requires_approval_and_handles_unavailable_approval():
     [
         ("oneshot", "不要向用户提问或等待 stdin"),
         ("repl", "当前是交互式会话"),
-        ("acp", "通过 ACP 客户端会话运行"),
     ],
 )
 def test_interaction_prompt_variants(interaction: str, expected: str):
@@ -150,8 +149,8 @@ def test_interaction_prompt_variants(interaction: str, expected: str):
         assert "不要向用户提问" not in prompt
 
 
-@pytest.mark.parametrize("interaction", ["repl", "acp"])
-def test_subagent_prompt_never_asks_user_even_in_interactive_modes(interaction: str):
+def test_subagent_prompt_never_asks_user_even_in_repl_mode():
+    interaction = "repl"
     main = build_system_prompt(
         PromptContext(
             workspace=Path("/w"),
@@ -174,7 +173,6 @@ def test_subagent_prompt_never_asks_user_even_in_interactive_modes(interaction: 
     assert "不能向用户提问" in subagent
     assert "才提问" not in subagent
     assert "交互式会话" not in subagent
-    assert "ACP 客户端" not in subagent
 
 
 def test_repl_subagent_prompt_returned_to_main_does_not_ask_user(tmp_path: Path):

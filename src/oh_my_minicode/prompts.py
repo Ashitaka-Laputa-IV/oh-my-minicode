@@ -17,7 +17,7 @@ from oh_my_minicode.constants import (
 )
 from oh_my_minicode.permission import PermissionMode
 
-Interaction = Literal["oneshot", "repl", "acp"]
+Interaction = Literal["oneshot", "repl"]
 Role = Literal["main", "subagent"]
 
 EXECUTE_DESCRIPTION = (
@@ -168,14 +168,9 @@ def _permission(ctx: PromptContext) -> str:
             "本次运行是一次性任务，用户不会在运行中回答文字提问：不要向用户提问或等待 stdin；"
             "需要决定时选择合理假设，并在最终回答中说明。"
         )
-    elif ctx.interaction == "repl":
-        interaction = (
-            "当前是交互式会话：用户会在每轮后看到最终回答并可继续回复；"
-            "只有确实被阻塞或缺少关键信息时才提问，能自己解决的不推给用户。"
-        )
     else:
         interaction = (
-            "当前通过 ACP 客户端会话运行：权限请求由客户端界面处理；"
+            "当前是交互式会话：用户会在每轮后看到最终回答并可继续回复；"
             "只有确实被阻塞或缺少关键信息时才提问，能自己解决的不推给用户。"
         )
     return f"# 权限与交互\n\n- {mode}\n- {interaction}"

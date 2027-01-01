@@ -34,7 +34,7 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" --task "修一�
 ```
 
 - `--path` 必须是绝对路径，默认当前目录。
-- `--task` 是任务，和 `-i`、`--acp` 三选一。
+- `--task` 是任务，和 `-i` 二选一。
 - `-i` / `--interactive` 进入交互式 REPL。
 - `--session` 是会话名，默认 `default`。
 - `--permission` 选择 `read-only`、`standard`（默认）或 `trusted-auto`。
@@ -51,50 +51,6 @@ omn --path "C:\Users\you\repos\other-repo" --session "fix-tests" -i
 每行输入一个任务，回车执行；同一个 `--session` 会保留上下文。输入 `/help` 查看命令，`/reset` 清空当前会话历史，`/exit` 或 `/quit` 退出。
 
 在一轮执行中按 Ctrl-C 会中断该轮并保留当前会话历史，后续输入新指令可转向；在 `omn>` 提示符按 Ctrl-C 或 Ctrl-D 退出。`-i` 需要 stdin 和 stderr 都是终端，非终端环境会直接报错。`standard` 的审批提示仍然逐项询问。加 `--trace` 时，正常退出 REPL 会导出一次本次会话的记录。
-
-## ACP 编辑器
-
-`--acp` 启动一个基于 stdio 的 ACP server，底层使用官方 `deepagents-acp` 适配器，供 Zed、JetBrains、Neovim 等支持 ACP 的编辑器使用。一个 server 进程只服务一个工作区；启动前设置 `OPENCODE_GO_API_KEY`（或 `OMN_API_KEY_ENV` 指定的变量），并用 `--path` 指定工作区绝对路径。
-
-Zed 的 `settings.json` 示例（按实际路径替换）：
-
-```json
-{
-  "agent_servers": {
-    "omn": {
-      "type": "custom",
-      "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        "C:\\path\\to\\oh-my-minicode",
-        "omn",
-        "--acp",
-        "--path",
-        "C:\\path\\to\\workspace"
-      ]
-    }
-  }
-}
-```
-
-也可以先安装 `omn`，然后把 `command` 直接设为 `omn`，`args` 只保留 `--acp --path <工作区>`。编辑器传入的 `cwd` 必须等于 `--path`；`additional_directories` 和 ACP 传入的 MCP server 描述符会被忽略，不会连接或写进会话文件。`--trace` 不能与 `--acp` 同用，`--session` 会被忽略。stdout 只输出 ACP 协议，诊断写 stderr。
-
-ACP 模式复用 `--permission` 所选模式。`standard` 的权限卡由 `deepagents-acp` 提供，支持批准和拒绝，也提供适配器自带的 always-allow（按工具或精确命令）；`read-only` 直接拒绝受控工具，`trusted-auto` 不显示权限卡。权限卡显示原始工具参数，不走 CLI 的 API key 脱敏或预览截断。工作区 `.omn/mcp.json` 里的 HTTP MCP 工具在非 read-only 模式下照常加载。
-
-会话 checkpoint 保存在 `<workspace>/.omn/acp.sqlite`，由现有 `.omn/.gitignore` 忽略；`session/load` 在 server 重启后恢复模型上下文并重放对话。文件是明文，可能包含对话、工具参数/输出和思考内容，按敏感目录管理。POSIX 下 `.omn` 收紧到 0700、`acp.sqlite` 为 0600；Windows 继承工作区的 ACL。同一工作区只运行一个 ACP server：启动时会在 `<workspace>/.omn/acp.lock` 持有跨进程互斥锁，第二个 `omn --acp` 会报错退出，不会打开 SQLite 或改动已有会话数据；进程正常退出或崩溃后锁由系统自动释放，不同工作区互不影响。
-
-已知限制：
-
-- `deepagents-acp` 0.1.1 仍是早期版本；当前只验证了 `session/new`、prompt 和 `session/load`，没有真实编辑器冒烟，cancel 也未做专项测试。cancel 只在流式 chunk 之间检查，正在执行的工具或待审批的权限卡不会被立即中断。
-- 依赖 elicitation 的 MCP 工具没有接入 ACP 回调；遇到时可能重复提示或卡住，移除该 server 或重启会话。
-- `.omn/mcp.json` 在 server 启动时加载；修改后需要重启 server。
-- 同一会话内修改 `skills/` 后需要新会话或重启 server 才生效。
-- 同一工作区只运行一个 ACP server，第二个进程会因工作区锁被占用而报错退出。
-- 不承诺 `session/delete`、fork 或 list；适配器未广告这些能力。
-- 权限卡显示原始参数，按敏感信息处理。
-
-ACP 模式退出码：0 正常 EOF，1 运行失败，2 启动前错误（缺 key、路径无效、参数冲突）。
 
 ## 权限模式与工具审批
 

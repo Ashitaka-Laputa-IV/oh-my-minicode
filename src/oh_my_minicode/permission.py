@@ -1,6 +1,6 @@
 """三种权限模式的统一决策表与拒绝执行中间件。"""
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Callable, Collection
 from enum import StrEnum
 from typing import Any
 
@@ -96,12 +96,3 @@ class PermissionMiddleware(AgentMiddleware):
         if (rejection := self._rejection(request)) is not None:
             return rejection
         return handler(request)
-
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        if (rejection := self._rejection(request)) is not None:
-            return rejection
-        return await handler(request)
