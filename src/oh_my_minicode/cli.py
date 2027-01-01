@@ -14,18 +14,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from oh_my_minicode import __version__
-from oh_my_minicode.agent import (
-    ApprovalAborted,
-    InterruptionRecoveryError,
-    InvalidApprovalRequestError,
-    _is_tty,
-    _make_console,
-    _sanitize_display,
-    build_agent,
-    build_checkpointer,
-    build_model,
-    run,
-)
+from oh_my_minicode.agent import build_agent, build_model
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     ENV_API_KEY_ENV,
@@ -36,6 +25,14 @@ from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.mcp import load_mcp_tools
 from oh_my_minicode.paths import OMN_DIR_NAME
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.render import is_tty, make_console, sanitize_display
+from oh_my_minicode.runner import (
+    ApprovalAborted,
+    InterruptionRecoveryError,
+    InvalidApprovalRequestError,
+    run,
+)
+from oh_my_minicode.session import build_checkpointer
 
 
 def _package_version() -> str:
@@ -130,7 +127,7 @@ def _export_trace(
     # shortcut: `tracekit last` 取最新一条 run；并行会话同时跑时应改用 export --run <id>。
     out = resolved_path / OMN_DIR_NAME / "last.tkb"
     if console is None:
-        console = _make_console(sys.stderr)
+        console = make_console(sys.stderr)
     try:
         _flush_trace()
         handle.close("omn finished")
@@ -152,16 +149,16 @@ def _export_trace(
             )
     except Exception as exc:  # noqa: BLE001 - tracing must not fail the task
         console.print(
-            f"[yellow]trace: 导出失败：{escape(_sanitize_display(str(exc)))}[/]"
+            f"[yellow]trace: 导出失败：{escape(sanitize_display(str(exc)))}[/]"
         )
 
 
 def _is_interactive() -> bool:
-    return _is_tty(sys.stdin) and _is_tty(sys.stderr)
+    return is_tty(sys.stdin) and is_tty(sys.stderr)
 
 
 def _print_final(text: str, console: Console) -> None:
-    text = _sanitize_display(text, keep_newlines=True)
+    text = sanitize_display(text, keep_newlines=True)
     if console.is_terminal:
         console.print(Markdown(text))
         return
@@ -171,7 +168,7 @@ def _print_final(text: str, console: Console) -> None:
 
 
 def _print_error(console: Console, message: str) -> None:
-    console.print(f"[red]error:[/] {escape(_sanitize_display(message))}")
+    console.print(f"[red]error:[/] {escape(sanitize_display(message))}")
 
 
 def _make_decider(
@@ -275,8 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
-    out_console = _make_console(sys.stdout)
-    err_console = _make_console(sys.stderr)
+    out_console = make_console(sys.stdout)
+    err_console = make_console(sys.stderr)
 
     path = Path(args.path)
     if not path.is_absolute():

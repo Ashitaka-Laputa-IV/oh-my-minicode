@@ -2,7 +2,6 @@ import re
 from pathlib import Path
 
 from oh_my_minicode import __version__, cli
-from oh_my_minicode.agent import _session_filename
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_MODEL,
@@ -12,6 +11,7 @@ from oh_my_minicode.config import (
     ENV_RECURSION_LIMIT,
     ENV_REQUEST_TIMEOUT,
 )
+from oh_my_minicode.session import _session_filename
 
 ROOT = Path(__file__).resolve().parents[1]
 
