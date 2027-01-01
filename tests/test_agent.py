@@ -26,7 +26,6 @@ from oh_my_minicode.agent import (
     build_checkpointer,
     build_memory,
     build_model,
-    ensure_omn_dir,
     run,
     shell_env,
 )
@@ -38,6 +37,7 @@ from oh_my_minicode.constants import (
     GATED_TOOLS,
 )
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.workspace import ensure_omn_dir
 
 
 def _tool_name(tool: Any) -> str | None:
