@@ -7,12 +7,12 @@ from cli_fakes import install_stubs
 from rich.console import Console
 
 from oh_my_minicode import cli, repl
-from oh_my_minicode.render import make_console
-from oh_my_minicode.runner import (
+from oh_my_minicode.approval import (
     ApprovalAborted,
     InterruptionRecoveryError,
     InvalidApprovalRequestError,
 )
+from oh_my_minicode.render import make_console
 
 
 class FakeInput:

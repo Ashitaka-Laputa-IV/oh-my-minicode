@@ -6,12 +6,12 @@ from typing import Any
 
 from rich.console import Console
 
-from oh_my_minicode.render import is_tty, print_error, print_final
-from oh_my_minicode.runner import (
+from oh_my_minicode.approval import (
     ApprovalAborted,
     InterruptionRecoveryError,
     InvalidApprovalRequestError,
 )
+from oh_my_minicode.render import is_tty, print_error, print_final
 
 
 def is_interactive() -> bool:

@@ -13,17 +13,17 @@ from rich.console import Console
 
 from oh_my_minicode import mcp
 from oh_my_minicode.agent import build_agent
-from oh_my_minicode.constants import GATED_TOOLS
-from oh_my_minicode.mcp import load_mcp_tools
-from oh_my_minicode.permission import PermissionMode
-from oh_my_minicode.runner import (
+from oh_my_minicode.approval import (
     AUTO_REJECT_MESSAGE,
     USER_REJECT_MESSAGE,
     ApprovalAborted,
     InvalidApprovalRequestError,
-    _build_resume,
-    _resume_command,
+    build_resume,
+    resume_command,
 )
+from oh_my_minicode.constants import GATED_TOOLS
+from oh_my_minicode.mcp import load_mcp_tools
+from oh_my_minicode.permission import PermissionMode
 from oh_my_minicode.session import build_checkpointer
 
 
@@ -72,7 +72,7 @@ def test_mcp_elicitation_is_declined():
     ]
     console = Console(file=io.StringIO())
 
-    resume = _build_resume(pending, None, True, (), console)
+    resume = build_resume(pending, None, True, (), console)
 
     assert resume == {
         "i1": {
@@ -82,7 +82,7 @@ def test_mcp_elicitation_is_declined():
             }
         }
     }
-    assert _resume_command(pending, resume).resume == resume["i1"]
+    assert resume_command(pending, resume).resume == resume["i1"]
 
 
 def test_mcp_elicitation_is_declined_through_tool(

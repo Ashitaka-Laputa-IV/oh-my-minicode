@@ -7,6 +7,7 @@ from cli_fakes import install_stubs
 from rich.console import Console
 
 from oh_my_minicode import __version__, cli, tracing
+from oh_my_minicode.approval import ApprovalAborted, NoFinalAnswerError
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_MODEL,
@@ -19,10 +20,6 @@ from oh_my_minicode.config import (
 )
 from oh_my_minicode.permission import PermissionMode
 from oh_my_minicode.render import print_final
-from oh_my_minicode.runner import (
-    ApprovalAborted,
-    NoFinalAnswerError,
-)
 
 
 def test_main_writes_progress_and_final(
