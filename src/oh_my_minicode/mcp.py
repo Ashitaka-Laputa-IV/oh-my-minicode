@@ -10,13 +10,9 @@ from typing import Any
 
 from langchain_core.tools import BaseTool, StructuredTool
 
+from oh_my_minicode.constants import BUILTIN_TOOL_NAMES
 from oh_my_minicode.paths import OMN_DIR_NAME
 
-# deepagents 内置工具名；新增内置工具时同步，避免 MCP 工具覆盖。
-_RESERVED = frozenset(
-    "compact_conversation delete edit_file execute glob grep ls read_file "  # noqa: SIM905
-    "task write_file write_todos".split()
-)
 # 同步桥共用的锁；MCP client 不能跨多个 asyncio.run 并发使用。
 _LOCK = threading.Lock()
 
@@ -38,7 +34,7 @@ async def _discover(servers: dict[str, Any]) -> list[BaseTool]:
         adapter = _adapter({"mcpServers": {server: {**config, "transport": "http"}}})
         for tool in await adapter.list_tools():
             name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{server}_{tool.name}")
-            if len(name) > 64 or name in seen or name in _RESERVED:
+            if len(name) > 64 or name in seen or name in BUILTIN_TOOL_NAMES:
                 raise RuntimeError(f"MCP 工具名冲突或过长：{name}")
             seen.add(name)
             tools.append(tool.model_copy(update={"name": name}))

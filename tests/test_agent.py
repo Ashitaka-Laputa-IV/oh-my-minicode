@@ -31,7 +31,12 @@ from oh_my_minicode.agent import (
     shell_env,
 )
 from oh_my_minicode.config import DEFAULT_MODEL, Settings
-from oh_my_minicode.constants import EXECUTE_MAX_OUTPUT_BYTES, EXECUTE_TIMEOUT_SECONDS
+from oh_my_minicode.constants import (
+    BUILTIN_TOOL_NAMES,
+    EXECUTE_MAX_OUTPUT_BYTES,
+    EXECUTE_TIMEOUT_SECONDS,
+    GATED_TOOLS,
+)
 from oh_my_minicode.permission import PermissionMode
 
 
@@ -137,6 +142,8 @@ def test_agent_binds_shell_and_task_tools(tmp_path: Path):
 
     names = {_tool_name(tool) for tool in fake.bound_tools}
     assert {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"} <= names
+    assert names <= BUILTIN_TOOL_NAMES
+    assert set(GATED_TOOLS) <= BUILTIN_TOOL_NAMES
 
 
 def test_agent_exposes_compact_conversation_tool(tmp_path: Path):
