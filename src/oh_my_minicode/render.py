@@ -5,6 +5,7 @@ import unicodedata
 from typing import Any
 
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.markup import escape
 
 from oh_my_minicode.deepagents_contract import STREAM_MODEL_NODE, STREAM_TOOLS_NODE
@@ -72,6 +73,20 @@ def make_console(stream: Any) -> Console:
         emoji=False,
         force_terminal=terminal,
     )
+
+
+def print_final(text: str, console: Console) -> None:
+    text = sanitize_display(text, keep_newlines=True)
+    if console.is_terminal:
+        console.print(Markdown(text))
+        return
+    stream = console.file
+    stream.write(text if text.endswith("\n") else f"{text}\n")
+    stream.flush()
+
+
+def print_error(console: Console, message: str) -> None:
+    console.print(f"[red]error:[/] {escape(sanitize_display(message))}")
 
 
 def _preview(value: str, limit: int = APPROVAL_PREVIEW_LIMIT) -> str:
