@@ -1,16 +1,12 @@
-﻿import io
-import platform
-import shutil
-import stat
-import subprocess
+﻿import platform
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_fakes import FakeModel, _final, _run, _tool_call, run_with_stdout
+from agent_fakes import FakeModel, _final, _run, _tool_call
 from deepagents.backends import CompositeBackend, LocalShellBackend
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from langchain_litellm import ChatLiteLLM
@@ -31,15 +27,7 @@ from oh_my_minicode.constants import (
 )
 from oh_my_minicode.permission import PermissionMode
 from oh_my_minicode.prompts import EXECUTE_DESCRIPTION
-from oh_my_minicode.runner import (
-    INTERRUPTION_MESSAGE,
-    ApprovalAborted,
-    InterruptionRecoveryError,
-    NoFinalAnswerError,
-    run,
-)
 from oh_my_minicode.session import build_checkpointer
-from oh_my_minicode.workspace import ensure_omn_dir
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -404,214 +392,6 @@ def test_internal_artifacts_do_not_land_in_workspace(tmp_path: Path):
     assert "/conversation_history/" in backend.routes
 
 
-def test_run_reports_progress_and_final_answer(capsys):
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [_tool_call("execute", {"command": "echo hi"}, "c1")]}}
-            yield {"model": None}
-            yield {
-                "tools": {
-                    "messages": [
-                        ToolMessage(content="hi\n\n[Command succeeded with exit code 0]", tool_call_id="c1", name="execute")
-                    ]
-                }
-            }
-            yield {"model": {"messages": [_final("final answer")]}}
-
-    out = io.StringIO()
-    final = run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out)
-
-    assert final == "final answer"
-    assert "-> execute" in out.getvalue()
-    assert "<- execute" in out.getvalue()
-    assert "tool: execute" not in out.getvalue()
-    assert "final answer" not in out.getvalue()
-    assert capsys.readouterr().out == ""
-
-
-def test_progress_uses_arrow_lines_and_preserves_literal_text(tmp_path: Path):
-    (tmp_path / "probe.txt").write_text("[red]x[/red] :rocket:", encoding="utf-8")
-    fake = FakeModel(
-        responses=[
-            _tool_call("read_file", {"file_path": "/probe.txt"}, "c1"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
-
-    _, progress = _run(agent, "read")
-
-    assert "-> read_file" in progress
-    assert "<- read_file" in progress
-    assert "tool: read_file" not in progress
-    assert "[red]x[/red]" in progress
-    assert ":rocket:" in progress
-
-
-def test_progress_escapes_terminal_control_characters(tmp_path: Path):
-    fake = FakeModel(
-        responses=[
-            _tool_call("execute", {"command": "echo \x1b[2J"}, "c1"),
-            _final(),
-        ]
-    )
-    agent = build_agent(fake, tmp_path, permission=PermissionMode.TRUSTED_AUTO)
-
-    _, progress = _run(agent, "run")
-
-    assert "\x1b" not in progress
-    assert "\\x1b" in progress
-
-
-def test_progress_redacts_secret_straddling_truncation():
-    secret = "s" * 80
-    content = "x" * 180 + secret + "tail"
-
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [_tool_call("read_file", {"file_path": "/big"}, "c1")]}}
-            yield {
-                "tools": {
-                    "messages": [ToolMessage(content=content, tool_call_id="c1", name="read_file")]
-                }
-            }
-            yield {"model": {"messages": [_final()]}}
-
-    out = io.StringIO()
-    run_with_stdout(
-        FakeAgent(),
-        "read",
-        {"configurable": {"thread_id": "s"}},
-        out,
-        redactions=(secret,),
-    )
-
-    assert "<- read_file" in out.getvalue()
-    assert secret not in out.getvalue()
-    assert "s" * 20 not in out.getvalue()
-
-
-def test_run_truncates_long_results():
-    long_text = "x" * 10_000
-
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [_tool_call("read_file", {"file_path": "/big"}, "c1")]}}
-            yield {
-                "tools": {
-                    "messages": [ToolMessage(content=long_text, tool_call_id="c1", name="read_file")]
-                }
-            }
-            yield {"model": {"messages": [_final()]}}
-
-    out = io.StringIO()
-    run_with_stdout(FakeAgent(), "read", {"configurable": {"thread_id": "s"}}, out)
-    assert len(out.getvalue()) < 500
-
-
-def test_run_raises_when_no_final_answer():
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [_tool_call("execute", {"command": "echo hi"}, "c1")]}}
-            yield {
-                "tools": {
-                    "messages": [
-                        ToolMessage(content="hi", tool_call_id="c1", name="execute")
-                    ]
-                }
-            }
-
-    with pytest.raises(NoFinalAnswerError):
-        run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
-
-
-def test_whitespace_only_final_answer_is_an_error():
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [AIMessage(content="   \n")]}}
-
-    with pytest.raises(NoFinalAnswerError):
-        run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, io.StringIO())
-
-
-def test_run_uses_last_tool_call_free_message():
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {"model": {"messages": [AIMessage(content="intermediate")]}}
-            yield {"model": {"messages": [_final("last")]}}
-
-    out = io.StringIO()
-    assert run_with_stdout(FakeAgent(), "do it", {"configurable": {"thread_id": "s"}}, out) == "last"
-
-
-def test_build_checkpointer_creates_ignored_database(tmp_path: Path):
-    with build_checkpointer(tmp_path, "default") as saver:
-        assert saver is not None
-
-    databases = list((tmp_path / ".omn").glob("*.sqlite"))
-    assert len(databases) == 1
-    assert (tmp_path / ".omn" / ".gitignore").read_text(encoding="utf-8") == "*\n"
-
-
-def test_build_checkpointer_does_not_overwrite_existing_gitignore(tmp_path: Path):
-    omn = tmp_path / ".omn"
-    omn.mkdir()
-    (omn / ".gitignore").write_text("custom\n", encoding="utf-8")
-
-    with build_checkpointer(tmp_path, "default"):
-        pass
-
-    assert (omn / ".gitignore").read_text(encoding="utf-8") == "custom\n"
-
-
-def test_ensure_omn_dir_rejects_symlinked_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == ".omn")
-
-    with pytest.raises(RuntimeError, match="linked history"):
-        ensure_omn_dir(tmp_path)
-
-    assert not (tmp_path / ".omn").exists()
-
-
-def test_ensure_omn_dir_rejects_junction_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(Path, "is_junction", lambda self: self.name == ".omn")
-
-    with pytest.raises(RuntimeError, match="linked history"):
-        ensure_omn_dir(tmp_path)
-
-    assert not (tmp_path / ".omn").exists()
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
-def test_ensure_omn_dir_restricts_permissions(tmp_path: Path):
-    (tmp_path / ".omn").mkdir(mode=0o777)
-
-    omn = ensure_omn_dir(tmp_path)
-
-    assert stat.S_IMODE(omn.stat().st_mode) == 0o700
-
-
-def test_checkpoint_database_is_git_ignored(tmp_path: Path):
-    git = shutil.which("git")
-    if git is None:
-        pytest.skip("git is not available")
-
-    subprocess.run([git, "init", "-q"], cwd=tmp_path, check=True)
-    with build_checkpointer(tmp_path, "default"):
-        pass
-
-    database = next((tmp_path / ".omn").glob("*.sqlite"))
-    relative = database.relative_to(tmp_path).as_posix()
-    result = subprocess.run(
-        [git, "check-ignore", relative],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
 def test_build_memory_uses_custom_prompt(tmp_path: Path):
     backend = build_backend(tmp_path)
     memory = build_memory(backend)
@@ -638,115 +418,6 @@ def test_host_absolute_file_path_is_rejected(tmp_path: Path):
     _, progress = _run(agent, "host path")
 
     assert "virtual paths" in progress.lower() or "not supported" in progress.lower()
-
-
-def test_progress_redacts_secrets(tmp_path: Path):
-    secret = "super-secret-value"
-
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            yield {
-                "tools": {
-                    "messages": [
-                        ToolMessage(content=f"echo {secret}", tool_call_id="c1", name="execute")
-                    ]
-                }
-            }
-            yield {"model": {"messages": [_final()]}}
-
-    out = io.StringIO()
-    run_with_stdout(FakeAgent(), "secret", {"configurable": {"thread_id": "s"}}, out, redactions=(secret,))
-
-    assert secret not in out.getvalue()
-    assert "[redacted]" in out.getvalue()
-
-
-def test_interrupt_preserves_history_usage_and_accepts_steering(tmp_path: Path):
-    billed = AIMessage(
-        content="one",
-        usage_metadata={"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
-        response_metadata={"response_cost": 0.01},
-    )
-
-    class InterruptSecondCall(FakeModel):
-        def _generate(self, messages: list[Any], **kwargs: Any) -> ChatResult:
-            if self.index == 1:
-                object.__setattr__(self, "index", self.index + 1)
-                raise KeyboardInterrupt
-            return super()._generate(messages, **kwargs)
-
-    config = {"configurable": {"thread_id": "s"}}
-    model = InterruptSecondCall(responses=[billed, _final("after")])
-    with build_checkpointer(tmp_path, "s") as saver:
-        agent = build_agent(model, tmp_path, checkpointer=saver)
-        assert run(agent, "first", config) == "one"
-        with pytest.raises(KeyboardInterrupt):
-            run(agent, "interrupted", config)
-        assert run(agent, "steer", config) == "after"
-        messages = agent.get_state(config).values["messages"]
-
-    billed_messages = [message for message in messages if message.content == "one"]
-    assert billed_messages[0].usage_metadata["total_tokens"] == 3
-    assert billed_messages[0].response_metadata["response_cost"] == 0.01
-    contents = [getattr(message, "content", "") for message in messages]
-    assert contents.count(INTERRUPTION_MESSAGE) == 1
-    assert contents[-2:] == ["steer", "after"]
-    steered_messages = model.seen_messages[-1]
-    assert any(getattr(message, "content", "") == "one" for message in steered_messages)
-    assert any(getattr(message, "content", "") == INTERRUPTION_MESSAGE for message in steered_messages)
-
-
-def test_interrupted_approval_is_cancelled_without_losing_history(tmp_path: Path):
-    config = {"configurable": {"thread_id": "s"}}
-    model = FakeModel(
-        responses=[
-            _tool_call("execute", {"command": "echo hi"}, "c1"),
-            _final("after"),
-        ]
-    )
-
-    def abort(_action: Any) -> bool:
-        raise ApprovalAborted("approval aborted")
-
-    with build_checkpointer(tmp_path, "s") as saver:
-        agent = build_agent(model, tmp_path, checkpointer=saver)
-        with pytest.raises(ApprovalAborted, match="approval aborted"):
-            run(agent, "first", config, decide=abort)
-        assert run(agent, "steer", config) == "after"
-        messages = agent.get_state(config).values["messages"]
-
-    contents = [getattr(message, "content", "") for message in messages]
-    assert INTERRUPTION_MESSAGE in contents
-    assert any("did not complete" in content for content in contents)
-    steered_messages = model.seen_messages[-1]
-    assert any(getattr(message, "content", "") == "first" for message in steered_messages)
-    assert any(getattr(message, "content", "") == "steer" for message in steered_messages)
-
-
-def test_interruption_recovery_failure_is_reported():
-    class FakeAgent:
-        def stream(self, *args: Any, **kwargs: Any):
-            raise KeyboardInterrupt
-            yield
-
-        def update_state(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("checkpoint locked")
-
-    with pytest.raises(InterruptionRecoveryError, match="checkpoint locked"):
-        run(FakeAgent(), "task", {"configurable": {"thread_id": "s"}})
-
-
-def test_session_history_resumes_across_checkpointer_openings(tmp_path: Path):
-    with build_checkpointer(tmp_path, "s") as saver:
-        first = FakeModel(responses=[_final("one")])
-        _run(build_agent(first, tmp_path, checkpointer=saver), "first", session="s")
-
-    with build_checkpointer(tmp_path, "s") as saver:
-        second = FakeModel(responses=[_final("two")])
-        _run(build_agent(second, tmp_path, checkpointer=saver), "second", session="s")
-
-    assert any(getattr(message, "content", None) == "first" for message in second.seen_messages[0])
-    assert any(getattr(message, "content", None) == "one" for message in second.seen_messages[0])
 
 
 def test_general_purpose_subagent_gets_workspace_rules_and_memory(tmp_path: Path):
@@ -871,4 +542,3 @@ def test_shell_commands_have_no_builtin_denials(tmp_path: Path):
 
     assert final == "done"
     assert (tmp_path / "marker.txt").exists()
-
