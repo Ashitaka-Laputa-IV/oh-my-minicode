@@ -9,9 +9,9 @@ from rich.console import Console
 from oh_my_minicode.approval import (
     ApprovalAborted,
     NoFinalAnswerError,
-    _build_resume,
-    _record_interruption,
-    _resume_command,
+    build_resume,
+    record_interruption,
+    resume_command,
 )
 from oh_my_minicode.deepagents_contract import STREAM_INTERRUPTS_KEY, build_task_request
 from oh_my_minicode.render import make_console, print_progress
@@ -69,10 +69,10 @@ def run(
             if not pending:
                 break
 
-            resume = _build_resume(pending, decide, show_actions, redactions, approval_console)
-            request = _resume_command(pending, resume)
+            resume = build_resume(pending, decide, show_actions, redactions, approval_console)
+            request = resume_command(pending, resume)
     except (KeyboardInterrupt, ApprovalAborted):
-        _record_interruption(agent, config)
+        record_interruption(agent, config)
         raise
 
     if not final:

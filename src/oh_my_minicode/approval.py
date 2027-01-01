@@ -39,7 +39,7 @@ class InterruptionRecoveryError(RuntimeError):
     pass
 
 
-def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
+def approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
     """校验一个审批请求，返回动作和审阅配置。"""
     if not isinstance(value, dict):
         raise InvalidApprovalRequestError("unexpected interrupt payload")
@@ -52,7 +52,7 @@ def _approval_parts(value: Any) -> tuple[list[Any], list[Any]]:
     return actions, configs
 
 
-def _decisions_for(
+def decisions_for(
     actions: list[Any],
     configs: list[Any],
     decide: Callable[[dict[str, Any]], bool | str] | None,
@@ -116,7 +116,7 @@ def _decisions_for(
     return decisions
 
 
-def _build_resume(
+def build_resume(
     pending: list[Any],
     decide: Callable[[dict[str, Any]], bool | str] | None,
     show_actions: bool,
@@ -134,9 +134,9 @@ def _build_resume(
                 }
             }
         else:
-            actions, configs = _approval_parts(value)
+            actions, configs = approval_parts(value)
             payload = {
-                "decisions": _decisions_for(
+                "decisions": decisions_for(
                     actions,
                     configs,
                     decide,
@@ -152,7 +152,7 @@ def _build_resume(
     return resume
 
 
-def _resume_command(
+def resume_command(
     pending: list[Any],
     resume: dict[str, dict[str, Any]],
 ) -> Command:
@@ -169,7 +169,7 @@ INTERRUPTION_MESSAGE = (
 )
 
 
-def _record_interruption(agent: Any, config: dict[str, Any]) -> None:
+def record_interruption(agent: Any, config: dict[str, Any]) -> None:
     try:
         agent.update_state(
             config,

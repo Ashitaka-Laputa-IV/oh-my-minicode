@@ -18,8 +18,8 @@ from oh_my_minicode.approval import (
     USER_REJECT_MESSAGE,
     ApprovalAborted,
     InvalidApprovalRequestError,
-    _build_resume,
-    _resume_command,
+    build_resume,
+    resume_command,
 )
 from oh_my_minicode.constants import GATED_TOOLS
 from oh_my_minicode.mcp import load_mcp_tools
@@ -72,7 +72,7 @@ def test_mcp_elicitation_is_declined():
     ]
     console = Console(file=io.StringIO())
 
-    resume = _build_resume(pending, None, True, (), console)
+    resume = build_resume(pending, None, True, (), console)
 
     assert resume == {
         "i1": {
@@ -82,7 +82,7 @@ def test_mcp_elicitation_is_declined():
             }
         }
     }
-    assert _resume_command(pending, resume).resume == resume["i1"]
+    assert resume_command(pending, resume).resume == resume["i1"]
 
 
 def test_mcp_elicitation_is_declined_through_tool(
