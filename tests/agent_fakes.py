@@ -7,8 +7,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from oh_my_minicode.agent import run
 from oh_my_minicode.config import DEFAULT_MODEL
+from oh_my_minicode.runner import run
 
 
 class FakeModel(BaseChatModel):

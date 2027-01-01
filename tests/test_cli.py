@@ -8,12 +8,6 @@ import pytest
 from rich.console import Console
 
 from oh_my_minicode import __version__, acp_server, cli
-from oh_my_minicode.agent import (
-    ApprovalAborted,
-    InterruptionRecoveryError,
-    InvalidApprovalRequestError,
-    NoFinalAnswerError,
-)
 from oh_my_minicode.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_MODEL,
@@ -25,6 +19,12 @@ from oh_my_minicode.config import (
     Settings,
 )
 from oh_my_minicode.permission import PermissionMode
+from oh_my_minicode.runner import (
+    ApprovalAborted,
+    InterruptionRecoveryError,
+    InvalidApprovalRequestError,
+    NoFinalAnswerError,
+)
 
 
 def _install_stubs(
@@ -156,7 +156,7 @@ def test_print_final_renders_markdown_on_terminal():
 
 def test_print_final_writes_raw_text_when_redirected():
     buffer = io.StringIO()
-    console = cli._make_console(buffer)
+    console = cli.make_console(buffer)
     text = ("x" * 200) + "\t:rocket:"
 
     cli._print_final(text, console)
@@ -183,7 +183,7 @@ def test_forced_terminal_env_does_not_mark_redirected_stream_as_terminal(
 ):
     monkeypatch.setenv(variable, "1")
     buffer = io.StringIO()
-    console = cli._make_console(buffer)
+    console = cli.make_console(buffer)
 
     assert console.is_terminal is False
     console.print("[red]x[/]", highlight=False)
@@ -599,7 +599,7 @@ def test_interactive_requires_stdin_and_stderr_tty(
 
 def test_non_tty_has_no_decider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput())
-    console = cli._make_console(io.StringIO())
+    console = cli.make_console(io.StringIO())
     decider = cli._make_decider(False, console)
     assert decider is None
 
@@ -611,7 +611,7 @@ def test_tty_decider_accepts_yes(
     capsys,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli.make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is True
@@ -633,7 +633,7 @@ def test_tty_decider_treats_other_text_as_rejection_reason(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli.make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) == reason
@@ -645,7 +645,7 @@ def test_tty_decider_rejects_without_reason(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(answer))
-    decider = cli._make_decider(True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli.make_console(sys.stderr))
     assert decider is not None
 
     assert decider({"name": "execute", "args": {}}) is False
@@ -653,7 +653,7 @@ def test_tty_decider_rejects_without_reason(
 
 def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(""))
-    decider = cli._make_decider(True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli.make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -662,7 +662,7 @@ def test_tty_decider_aborts_on_eof(monkeypatch: pytest.MonkeyPatch):
 
 def test_tty_decider_aborts_on_ctrl_c(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli.sys, "stdin", FakeInput(error=KeyboardInterrupt()))
-    decider = cli._make_decider(True, cli._make_console(sys.stderr))
+    decider = cli._make_decider(True, cli.make_console(sys.stderr))
     assert decider is not None
 
     with pytest.raises(ApprovalAborted):
@@ -751,8 +751,8 @@ def _repl_consoles() -> tuple[Console, Console, io.StringIO, io.StringIO]:
     out_buffer = io.StringIO()
     err_buffer = io.StringIO()
     return (
-        cli._make_console(out_buffer),
-        cli._make_console(err_buffer),
+        cli.make_console(out_buffer),
+        cli.make_console(err_buffer),
         out_buffer,
         err_buffer,
     )
